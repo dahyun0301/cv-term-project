@@ -391,3 +391,8 @@ baseline 진단 요약: precision 1.5× 80.2%, 2× 88.7%, 3× 76.4%, 15° 72.4%,
 기능: dominant orientation을 구하는 36-bin histogram에 Gaussian weighting(σ = 1.5 × key point scale) 적용
 근거: 가장 약한 조건이 rotation(30° 62.1%)이고, key point의 49.2%가 ambiguous orientation이다. 30°에서 21%, 15°에서 38%의 key point 쌍이 dominant orientation 오차 10°를 넘는다. window 가장자리 gradient가 중심과 같은 비중으로 histogram에 더해져 peak가 쉽게 바뀐다.
 예측: ambiguous orientation이 줄고(30%대), 30°·15°의 ±10° 안 비율과 precision·정답 수가 오를 것이다. 15° median error 5°는 양자화 때문이라 그대로일 것이다. downscale은 orientation이 주원인이 아니라 변화가 작을 것이다.
+
+### step2 edge_kps (Lowe 2004 §4.1, 슬라이드 밖)
+기능: key point 위치의 2×2 Hessian으로 Tr(H)²/Det(H) ≥ (r+1)²/r (r = 10)인 edge response 제거
+근거: step1 이후 가장 약한 조건은 30° rotation(precision 61.2%)이다. 30° 오답 305개 중 99%는 dominant orientation이 맞는데 다른 위치와 매칭된 경우이고, 그중 88%가 edge key point다(정답은 47%). 15°도 오답의 49%가 edge인데 정답은 10%다. downscale도 오답의 edge 비율(84~88%)이 정답(47~66%)보다 높다. edge 위 key point는 edge를 따라 비슷한 patch가 반복되어 orientation이 맞아도 다른 위치와 혼동된다.
+예측: 오답 대부분이 사라져 모든 조건에서 precision이 오를 것이고, 오답이 가장 많은 30°에서 가장 크게(60%대 → 80% 이상) 오를 것이다. 정답 수는 정답 중 edge 비율만큼 줄 것이다: 15°는 정답 edge 비율이 10%라 거의 유지되고, 30°는 절반 가까이, downscale과 90°는 절반 이상 줄 것이다. edge 위 key point는 orientation도 불안정하므로 ambiguous orientation 비율도 줄 것이다.

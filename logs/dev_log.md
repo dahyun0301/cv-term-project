@@ -271,8 +271,15 @@ E1b 개선 단계 메모: 18:xx~19:41에 개선 7개를 예측 없이 한꺼번�
 
 ---
 
-## 2026-12-13 E1b 2단계 예측: ori_gauss (실행 전)
+## 2026-12-13 E1b 2단계 예측: ori_gauss (실행 전) — 순서 변경으로 무효
 추가 기능: dominant orientation을 구하는 36-bin histogram에 Gaussian weighting (σ = 1.5 × key point scale) 적용 (Lowe 2004 §5, 슬라이드 밖)
 근거: step1 이후에도 key point의 53.8%가 ambiguous orientation(second peak ≥ 80%)이다. window 가장자리의 gradient는 downscale이나 rotation으로 window에 들어오는 내용이 달라지기 쉬운데, 지금은 중심과 같은 비중으로 histogram에 더해진다.
 참고: baseline 검증 중 이 기능이 의도치 않게 켜져 있던 것을 발견해 제거했고, 그때(edge 제거 전 상태) ambiguous orientation이 36%→51%로 늘고 1.5× precision이 83%→56%로 떨어지는 것을 관찰했다.
 예측: 중심 가까운 gradient에 가중치가 실려 dominant orientation이 안정되므로, ambiguous orientation 비율이 줄고 rotation pair의 orientation 오차가 줄 것이다. 그 결과 모든 조건에서 정답 수가 늘고, precision은 소폭 오를 것이다. 상승은 orientation 의존이 큰 15° rotation과 1.5× downscale에서 가장 클 것이다.
+
+---
+
+## 2026-12-13 E1b 2단계 예측: subpixel (실행 전)
+추가 기능: DoG의 26-neighbor extremum 주변을 x, y, σ에 대한 2차 Taylor expansion으로 근사해 sub-pixel 위치와 sub-scale을 추정 (Brown & Lowe 2002, Lowe 2004 §4, 슬라이드 밖)
+근거: step1 이후에도 1.5× downscale precision(91.9%)이 2×(96.2%)보다 낮은 역전이 남았다. scale 비율이 기댓값 ±10%를 벗어난 key point 쌍이 1.5×에서 46.5%, 3×에서 51.3%로, 2×(35.0%)보다 많다. 2×는 octave 하나와 정확히 맞지만 1.5×와 3×는 scale level 사이에 걸려 key point scale이 이웃 level로 어긋나고, 그만큼 descriptor window 크기가 달라진다.
+예측: scale이 level 사이 값으로 보정되므로 1.5×와 3×에서 scale 비율이 기댓값 ±10% 안에 드는 비율이 늘고, 두 조건의 precision과 정답 수가 오를 것이다. 1.5× < 2× 역전은 해소될 것이다. 2×는 이미 octave와 맞아서 변화가 작을 것이다. 위치도 sub-pixel로 보정되어 2px 기준을 통과하는 정답이 조금 늘 것이다. rotation pair는 scale 변화가 없어 변화가 작을 것이다.

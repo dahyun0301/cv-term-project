@@ -1,0 +1,13 @@
+=== E1a: Harris vs SIFT 검출기 (기술자: 최종 버전 플래그 ①~⑥) ===
+* 인접 프레임 T: OpenCV SIFT+findHomography 추정값 (참고용)
+
+쌍                    검출기       kps_a  kps_b     매칭     정답  precision
+----------------------------------------------------------------------
+frame0↔frame1*       SIFT       5720   5624    215     68     31.6%
+frame0↔frame1*       Harris     5046   4988    225     75     33.3%
+frame0 vs 1.5x       SIFT       5720   2765    690    632     91.6%
+frame0 vs 1.5x       Harris     5046   2223     97     34     35.1%
+frame0 vs 2.0x       SIFT       5720   1657    326    255     78.2%
+frame0 vs 2.0x       Harris     5046   1307     31      6     19.4%
+frame0 vs 3.0x       SIFT       5720    673    103     65     63.1%
+frame0 vs 3.0x       Harris     5046    537     23      0      0.0%

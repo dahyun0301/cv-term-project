@@ -50,3 +50,23 @@ OpenCV 교차 검증에서 최대 오차 ~2e-13 (부동소수점 한계 이내) 
 - E1b rotate 30deg: 1448 matches, 1383 correct, precision 95.5% (OpenCV 97.6%)
 
 **다음 단계**: homography.py (normalize_points, DLT, RANSAC)
+
+---
+
+## 2026-12-13 — E1 재설계: 강의 버전 베이스라인 + 7개 플래그
+
+**예측**: *(학생 작성 — 비워둠)*
+
+**결과**:
+- sift_detect.py: subpixel/filter_kps 플래그 추가, 기본값 False(강의 버전)
+- sift_desc.py: rotate_grid/trilinear/multi_ori/clip_desc 플래그 추가, harris_sift() 추가
+- E1a 실행 완료: SIFT가 모든 축소 쌍에서 Harris를 압도 (3× 축소 63.1% vs 0.0%)
+- E1b 강의 버전 베이스라인: 1.5× 78.0%, 2× 44.6%, 3× 24.7%, 30° 2.1%, 90° 0.0%
+
+**수정한 버그**:
+증상: E1a TypeError — harris_sift()가 subpixel 인수를 받지 못함
+원인: full_flags에 sift() 전용 플래그(subpixel, filter_kps)가 포함됨
+수정: sift_flags(전체)와 desc_flags(기술자만)로 분리
+효과: E1a 정상 실행
+
+**다음 단계**: E1b 개선 플래그 순서 결정 (베이스라인 결과 확인 후 학생이 결정)

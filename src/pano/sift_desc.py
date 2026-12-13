@@ -1,8 +1,10 @@
 # sift_desc.py — 방향 추정 (36-bin), 128-dim 기술자 (NumPy only)
 # 참고: Lowe, D.G. (2004). IJCV 60(2).  https://doi.org/10.1023/B:VISI.0000029664.99615.94
+# 참고: Brown, M. & Lowe, D.G. (2002). BMVC 2002.  (서브픽셀 보정)
 import numpy as np
 from src.pano.filters import gradients
-from src.pano.sift_detect import build_scale_space, dog, _find_extrema_with_info
+from src.pano.sift_detect import (build_scale_space, dog,
+                                   _find_extrema_with_info, _upsample2x)
 
 
 def _get_gradients(gray):
@@ -17,9 +19,7 @@ def assign_orientations(
     sigma: float = 1.5,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
-    각 키포인트에 주 방향 할당 (36-bin 히스토그램).
-
-    참고: 이 공개 API는 단일 sigma를 받는다. 내부 sift()는 _assign_oris_multi를 사용.
+    각 키포인트에 주 방향 할당 (36-bin 히스토그램). 공개 API.
 
     Returns
     -------
@@ -29,22 +29,34 @@ def assign_orientations(
     if len(xy) == 0:
         return np.zeros((0, 2), np.float64), np.zeros(0, np.float64)
     sigmas = np.full(len(xy), sigma)
-    return _assign_oris_multi(img, xy, sigmas)
+    xy_out, ang_out, _ = _assign_oris_multi(img, xy, sigmas, multi_ori=False)
+    return xy_out, ang_out
 
 
 def _assign_oris_multi(
     img: np.ndarray,
     xy: np.ndarray,
     sigmas: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray]:
+    multi_ori: bool = False,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     per-keypoint sigma를 사용한 방향 할당.
 
-    각 키포인트마다 sigma에 비례한 반경(3*1.5*sigma)으로 창을 잡고
+    각 키포인트마다 sigma에 비례한 반경(3×1.5×sigma)으로 창을 잡고
     36-bin 히스토그램에서 주 방향을 결정한다.
-    최대값의 80% 이상 피크가 여럿이면 키포인트를 복제.
+
+    플래그:
+      multi_ori=False (강의 버전): argmax 하나, 그 bin 중심 각도
+      multi_ori=True  ⑤ Lowe 2004 §5: 최대값의 80% 이상 모든 피크 → 복수 키포인트,
+                       파라볼라 보간으로 bin 중심보다 정확한 각도 추정
 
     스케일 불변성: sigma가 클수록 더 넓은 창 → 같은 물리적 영역을 포함.
+
+    Returns
+    -------
+    xy_out    : (M, 2) float64
+    angles    : (M,)   float64 — 라디안
+    sigmas_out: (M,)   float64 — 대응 sigma
     """
     gray = img.astype(np.float64)
     H, W = gray.shape
@@ -53,7 +65,7 @@ def _assign_oris_multi(
     n_bins = 36
     bin_w  = 2 * np.pi / n_bins
 
-    out_xy, out_ang = [], []
+    out_xy, out_ang, out_sig = [], [], []
 
     for i in range(len(xy)):
         s = float(sigmas[i])
@@ -73,6 +85,7 @@ def _assign_oris_multi(
         rr = np.arange(r0, r1) - ri
         cc = np.arange(c0, c1) - ci
         RR, CC = np.meshgrid(rr, cc, indexing='ij')
+        # 가우시안 가중: 중심에 가까울수록 더 강하게 반영 (방향 추정용, 항상 적용)
         gauss_w = np.exp(-(RR ** 2 + CC ** 2) / (2 * weight_sigma ** 2))
 
         weighted = patch_mag * gauss_w
@@ -84,15 +97,38 @@ def _assign_oris_multi(
         pk = hist.max()
         if pk == 0:
             continue
-        for b in range(n_bins):
-            if hist[b] >= 0.8 * pk:
-                peak_ang = (b + 0.5) * bin_w - np.pi
-                out_xy.append(xy[i])
-                out_ang.append(peak_ang)
+
+        if multi_ori:
+            # ⑤ Lowe 2004 §5: 80% 이상 피크마다 복수 키포인트 생성
+            # 파라볼라 보간으로 bin 경계보다 정확한 각도 추정
+            for b in range(n_bins):
+                if hist[b] >= 0.8 * pk:
+                    prev = hist[(b - 1) % n_bins]
+                    curr = hist[b]
+                    nxt  = hist[(b + 1) % n_bins]
+                    denom = prev - 2 * curr + nxt
+                    # 파라볼라: 분모가 0이면 bin 중심 사용
+                    delta = 0.5 * (prev - nxt) / (denom + 1e-12) if abs(denom) > 1e-12 else 0.0
+                    delta = float(np.clip(delta, -0.5, 0.5))
+                    peak_ang = ((b + delta + 0.5) / n_bins) * 2 * np.pi - np.pi
+                    out_xy.append(xy[i])
+                    out_ang.append(peak_ang)
+                    out_sig.append(s)
+        else:
+            # 강의 버전: argmax 하나, bin 중심 각도
+            b = int(np.argmax(hist))
+            peak_ang = (b + 0.5) * bin_w - np.pi
+            out_xy.append(xy[i])
+            out_ang.append(peak_ang)
+            out_sig.append(s)
 
     if not out_xy:
-        return np.zeros((0, 2), np.float64), np.zeros(0, np.float64)
-    return np.array(out_xy, np.float64), np.array(out_ang, np.float64)
+        return (np.zeros((0, 2), np.float64),
+                np.zeros(0, np.float64),
+                np.zeros(0, np.float64))
+    return (np.array(out_xy, np.float64),
+            np.array(out_ang, np.float64),
+            np.array(out_sig, np.float64))
 
 
 def _describe_multi(
@@ -100,15 +136,23 @@ def _describe_multi(
     xy: np.ndarray,
     angles: np.ndarray,
     sigmas: np.ndarray,
+    rotate_grid: bool = False,
+    trilinear: bool = False,
+    clip_desc: bool = False,
+    patch_size: int = 16,
 ) -> np.ndarray:
     """
     per-keypoint sigma를 사용한 128-dim SIFT 기술자.
 
-    스케일 불변성 핵심:
-      sample_step = sigma  (sigma가 클수록 더 넓은 패치에서 샘플링)
-      총 창 크기 = 16 * sigma  (sigma에 비례)
-    이렇게 하면 2× 다운스케일된 이미지의 sigma=s/2 키포인트와
-    원본의 sigma=s 키포인트가 동일한 물리적 영역을 커버한다.
+    스케일 불변성: sample_step = sigma (sigma에 비례한 창 크기)
+
+    플래그:
+      rotate_grid=False (강의 버전): 샘플 격자 축정렬 (cos=1, sin=0)
+      rotate_grid=True  ① Lowe 2004 §6.1: 격자를 주방향만큼 회전 → 회전 불변
+      trilinear=False   (강의 버전): nearest-neighbor, 가우시안 가중 없음
+      trilinear=True    ④ Lowe 2004 §6.1: 쌍선형 보간(크기·방향) + 가우시안 가중
+      clip_desc=False   (강의 버전): L2 정규화만
+      clip_desc=True    ⑥ Lowe 2004 §6.1: L2 → clip(0.2) → 재정규화 (조명 불변)
 
     Returns
     -------
@@ -118,24 +162,27 @@ def _describe_multi(
     H, W  = gray.shape
     mag_img, ang_img = _get_gradients(gray)
 
-    n_cell     = 4   # 4×4 셀
-    n_bins_d   = 8   # 8-bin 방향 히스토그램
-    bin_w_d    = 2 * np.pi / n_bins_d
+    n_cell   = 4   # 4×4 셀
+    n_bins_d = 8   # 8-bin 방향 히스토그램
+    bin_w_d  = 2 * np.pi / n_bins_d
 
-    # canonical 격자 좌표: [-7.5, -6.5, ..., 7.5] (patch_size=16, 셀 크기=4)
-    # → sigma를 곱해 실제 픽셀 간격으로 변환
-    half = 7.5   # (16-1)/2
-    samp_1d = np.arange(16) - half   # (-7.5 .. 7.5)
+    # canonical 격자 좌표: [-7.5, -6.5, ..., 7.5]
+    half    = (patch_size - 1) / 2.0      # 7.5 for patch_size=16
+    samp_1d = np.arange(patch_size) - half
     SR, SC  = np.meshgrid(samp_1d, samp_1d, indexing='ij')  # (16,16)
 
-    # 가우시안 가중치 (창 전체에 대해 sigma_g = 8px canonical 단위)
-    sigma_g  = 8.0
-    gauss_w0 = np.exp(-(SR ** 2 + SC ** 2) / (2 * sigma_g ** 2))
-
-    # 각 샘플의 셀·bin 인덱스 (sigma 무관 — canonical 좌표로 계산)
-    cell_row = np.clip(((SR + half) / 4).astype(int), 0, n_cell - 1)
-    cell_col = np.clip(((SC + half) / 4).astype(int), 0, n_cell - 1)
+    # 각 샘플의 셀 인덱스 (sigma·회전 무관 — canonical 좌표로 계산)
+    cell_row = np.clip(((SR + half) / (patch_size / n_cell)).astype(int), 0, n_cell - 1)
+    cell_col = np.clip(((SC + half) / (patch_size / n_cell)).astype(int), 0, n_cell - 1)
     flat_cell = (cell_row * n_cell + cell_col).ravel()   # (256,)
+
+    # ④ 가우시안 가중: canonical 좌표 기준 sigma_g = patch_size/2 (8px)
+    if trilinear:
+        sigma_g  = patch_size / 2.0
+        gauss_w0 = np.exp(-(SR ** 2 + SC ** 2) / (2 * sigma_g ** 2))
+        # 쌍선형 보간을 위해 sin/cos 사전 계산 (wrap-around 없는 각도 보간용)
+        cos_ang_img = np.cos(ang_img)
+        sin_ang_img = np.sin(ang_img)
 
     desc = np.zeros((len(xy), 128), np.float64)
 
@@ -144,40 +191,73 @@ def _describe_multi(
         ang = float(angles[i])
         cx, cy = float(xy[i, 0]), float(xy[i, 1])
 
-        # canonical → 이미지 좌표 변환
-        # 실험으로 확인: cos/sin(+ang) 부호가 올바른 회전 불변성을 준다.
-        # R(+ang): canonical 격자를 kp 방향 ang 만큼 회전시켜 이미지에 사상
-        cos_a = np.cos(ang)
-        sin_a = np.sin(ang)
+        # ① 회전 플래그: False → 축정렬 격자, True → 주방향 기준 회전 격자
+        if rotate_grid:
+            # ① Lowe 2004 §6.1: canonical 격자를 kp 방향만큼 회전시켜 이미지에 사상
+            cos_a, sin_a = np.cos(ang), np.sin(ang)
+        else:
+            # 강의 버전: 격자 회전 없음 (축정렬)
+            cos_a, sin_a = 1.0, 0.0
+
         # 각 샘플의 이미지 좌표 (sigma로 간격 스케일링 — 스케일 불변성)
         x_samp = cx + s * (cos_a * SC - sin_a * SR)   # (16,16)
         y_samp = cy + s * (sin_a * SC + cos_a * SR)
 
-        valid = (x_samp >= 0) & (x_samp < W - 1) & (y_samp >= 0) & (y_samp < H - 1)
-        xi = np.clip(np.round(x_samp).astype(int), 0, W - 1)
-        yi = np.clip(np.round(y_samp).astype(int), 0, H - 1)
+        valid = ((x_samp >= 0) & (x_samp < W - 1) &
+                 (y_samp >= 0) & (y_samp < H - 1))
 
-        samp_mag   = mag_img[yi, xi]
-        samp_angle = ang_img[yi, xi]
+        if trilinear:
+            # ④ Lowe 2004 §6.1: 쌍선형 보간으로 크기·방향 샘플링
+            x0 = np.clip(np.floor(x_samp).astype(int), 0, W - 2)
+            y0 = np.clip(np.floor(y_samp).astype(int), 0, H - 2)
+            fx = np.clip(x_samp - x0, 0.0, 1.0)
+            fy = np.clip(y_samp - y0, 0.0, 1.0)
 
-        # 각도를 kp 방향 기준으로 보정
+            samp_mag = (mag_img[y0,     x0    ] * (1 - fx) * (1 - fy) +
+                        mag_img[y0,     x0 + 1] * fx        * (1 - fy) +
+                        mag_img[y0 + 1, x0    ] * (1 - fx) * fy        +
+                        mag_img[y0 + 1, x0 + 1] * fx        * fy)
+
+            # 각도 보간: sin/cos 별도 보간 후 atan2 — wrap-around 문제 없음
+            cs = (cos_ang_img[y0,     x0    ] * (1 - fx) * (1 - fy) +
+                  cos_ang_img[y0,     x0 + 1] * fx        * (1 - fy) +
+                  cos_ang_img[y0 + 1, x0    ] * (1 - fx) * fy        +
+                  cos_ang_img[y0 + 1, x0 + 1] * fx        * fy)
+            ss_ = (sin_ang_img[y0,     x0    ] * (1 - fx) * (1 - fy) +
+                   sin_ang_img[y0,     x0 + 1] * fx        * (1 - fy) +
+                   sin_ang_img[y0 + 1, x0    ] * (1 - fx) * fy        +
+                   sin_ang_img[y0 + 1, x0 + 1] * fx        * fy)
+            samp_angle = np.arctan2(ss_, cs)
+
+            weighted = (samp_mag * gauss_w0 * valid).ravel()
+        else:
+            # 강의 버전: nearest-neighbor, 가우시안 가중 없음
+            xi = np.clip(np.round(x_samp).astype(int), 0, W - 1)
+            yi = np.clip(np.round(y_samp).astype(int), 0, H - 1)
+            samp_mag   = mag_img[yi, xi]
+            samp_angle = ang_img[yi, xi]
+            weighted   = (samp_mag * valid).ravel()
+
+        # 그래디언트 각도를 kp 주방향 기준으로 보정
         rel_angle = (samp_angle - ang) % (2 * np.pi)
         bin_idx   = (rel_angle / bin_w_d).astype(int) % n_bins_d
 
-        weighted = (samp_mag * gauss_w0 * valid).ravel()   # (256,)
-
-        flat_desc = flat_cell * n_bins_d + bin_idx.ravel()   # (256,) → 128D 인덱스
+        flat_desc = flat_cell * n_bins_d + bin_idx.ravel()   # → 128D 인덱스
         d = np.zeros(128)
         np.add.at(d, flat_desc, weighted)
 
-        # L2 정규화 → 0.2 clip → 재정규화 (조명 변화 불변성)
+        # 정규화
         n1 = np.linalg.norm(d)
         if n1 > 1e-10:
             d /= n1
-        d = np.clip(d, 0, 0.2)
-        n2 = np.linalg.norm(d)
-        if n2 > 1e-10:
-            d /= n2
+
+        if clip_desc:
+            # ⑥ Lowe 2004 §6.1: 조명 변화(선형 스케일)에 불변 — 0.2 clip 후 재정규화
+            d = np.clip(d, 0, 0.2)
+            n2 = np.linalg.norm(d)
+            if n2 > 1e-10:
+                d /= n2
+
         desc[i] = d
 
     return desc.astype(np.float32)
@@ -190,26 +270,73 @@ def describe(
     patch_size: int = 16,
 ) -> np.ndarray:
     """
-    128-dim SIFT 기술자. 공개 API: sigma=1.5 고정.
-    내부 sift()는 _describe_multi로 per-sigma 호출.
+    128-dim SIFT 기술자. 공개 API: sigma=1.5 고정, 플래그 없음(기본값).
     """
     if len(xy) == 0:
         return np.zeros((0, 128), np.float32)
     sigmas = np.full(len(xy), 1.5)
-    return _describe_multi(img, xy, angles, sigmas)
+    return _describe_multi(img, xy, angles, sigmas, patch_size=patch_size)
+
+
+def harris_sift(
+    img: np.ndarray,
+    harris_sigma: float = 1.0,
+    harris_k: float = 0.05,
+    harris_thresh: float = 1e-6,
+    harris_nms: int = 5,
+    desc_sigma: float = 1.5,
+    rotate_grid: bool = False,
+    trilinear: bool = False,
+    multi_ori: bool = False,
+    clip_desc: bool = False,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Harris 검출 + SIFT 기술자 조합 (E1a용).
+
+    Harris는 스케일 개념이 없으므로 고정 desc_sigma를 사용.
+    기술자 플래그는 sift()와 동일하게 받는다.
+
+    Returns
+    -------
+    xy   : (N, 2) float64
+    desc : (N, 128) float32
+    """
+    from src.pano.harris import detect_harris
+    xy_h, _ = detect_harris(img, harris_sigma, harris_k, harris_thresh, harris_nms)
+    if len(xy_h) == 0:
+        return np.zeros((0, 2), np.float64), np.zeros((0, 128), np.float32)
+
+    sigmas = np.full(len(xy_h), desc_sigma)
+    xy_ori, angles_ori, sigmas_ori = _assign_oris_multi(
+        img, xy_h, sigmas, multi_ori=multi_ori)
+
+    if len(xy_ori) == 0:
+        return np.zeros((0, 2), np.float64), np.zeros((0, 128), np.float32)
+
+    desc = _describe_multi(img, xy_ori, angles_ori, sigmas_ori,
+                           rotate_grid=rotate_grid, trilinear=trilinear,
+                           clip_desc=clip_desc)
+    return xy_ori, desc
 
 
 def sift(
     img: np.ndarray,
+    rotate_grid: bool = False,   # ① Lowe 2004 §6.1: 샘플 격자를 주방향만큼 회전
+    subpixel: bool = False,      # ② Brown & Lowe 2002: 서브픽셀·서브스케일 보정
+    filter_kps: bool = False,    # ③ Lowe 2004 §4: 저대비·엣지 키포인트 제거
+    trilinear: bool = False,     # ④ Lowe 2004 §6.1: 쌍선형 보간 + 가우시안 가중
+    multi_ori: bool = False,     # ⑤ Lowe 2004 §5: 복수 방향 + 파라볼라 피크 보간
+    clip_desc: bool = False,     # ⑥ Lowe 2004 §6.1: 기술자 0.2 clip 후 재정규화
+    upsample: bool = False,      # ⑦ Lowe 2004 §3.3: 첫 옥타브를 2× 업샘플링
     n_octaves: int = 4,
     n_scales: int = 5,
     sigma0: float = 1.6,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
-    SIFT 전체 파이프라인 (스케일·회전 불변).
+    SIFT 전체 파이프라인.
 
-    스케일 불변성을 위해 각 키포인트의 sigma를 추적하여
-    방향 할당과 기술자 계산에 모두 반영한다.
+    기본값(모든 플래그=False): 강의 버전 — DoG 극값 검출, 단일 방향, 축정렬 기술자.
+    플래그를 True로 설정하면 Lowe 2004 개선이 하나씩 추가된다.
 
     Returns
     -------
@@ -217,28 +344,37 @@ def sift(
     desc : (N, 128) float32
     """
     gray = img.astype(np.float64)
-    ss   = build_scale_space(gray, n_octaves, n_scales, sigma0)
+
+    if upsample:
+        # ⑦ Lowe 2004 §3.3: 2× 업샘플 공간에서 검출 → 더 작은 특징 포착
+        gray_proc = _upsample2x(gray)
+        coord_div  = 2.0   # 검출 후 원본 좌표로 변환
+    else:
+        gray_proc = gray
+        coord_div  = 1.0
+
+    ss   = build_scale_space(gray_proc, n_octaves, n_scales, sigma0)
     dogs = dog(ss)
-    xy_det, sigmas = _find_extrema_with_info(dogs)
+    xy_det, sigmas = _find_extrema_with_info(
+        dogs, subpixel=subpixel, filter_kps=filter_kps)
+
+    if upsample and len(xy_det) > 0:
+        # 업샘플 공간 좌표·sigma → 원본 공간으로 변환
+        xy_det = xy_det / coord_div
+        sigmas = sigmas / coord_div
 
     if len(xy_det) == 0:
         return np.zeros((0, 2), np.float64), np.zeros((0, 128), np.float32)
 
-    # per-keypoint sigma로 방향 할당
-    xy_ori, angles_ori = _assign_oris_multi(gray, xy_det, sigmas)
+    # 방향 할당 (원본 gray 사용)
+    xy_ori, angles_ori, sigmas_ori = _assign_oris_multi(
+        gray, xy_det, sigmas, multi_ori=multi_ori)
 
     if len(xy_ori) == 0:
         return np.zeros((0, 2), np.float64), np.zeros((0, 128), np.float32)
 
-    # 복제된 키포인트마다 원래 sigma를 다시 매핑
-    # _assign_oris_multi는 순서를 유지하므로 원본 xy와 매핑 가능
-    # 간단 구현: xy_ori를 xy_det에서 nearest-lookup으로 sigma 추적
-    # (복제된 경우도 같은 위치이므로 같은 sigma를 씀)
-    sigma_map = {tuple(xy_det[k].tolist()): sigmas[k] for k in range(len(xy_det))}
-    sigmas_ori = np.array([
-        sigma_map.get(tuple(xy_ori[k].tolist()), sigmas.mean())
-        for k in range(len(xy_ori))
-    ], dtype=np.float64)
-
-    desc = _describe_multi(gray, xy_ori, angles_ori, sigmas_ori)
+    # 기술자 계산 (원본 gray 사용)
+    desc = _describe_multi(gray, xy_ori, angles_ori, sigmas_ori,
+                           rotate_grid=rotate_grid, trilinear=trilinear,
+                           clip_desc=clip_desc)
     return xy_ori, desc

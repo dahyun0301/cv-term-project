@@ -1,0 +1,9 @@
+pair,detector,kps_a,kps_b,matches,correct,precision
+frame0↔frame1*,SIFT,5720,5624,215,68,0.3163
+frame0↔frame1*,Harris,5046,4988,225,75,0.3333
+frame0 vs 1.5x,SIFT,5720,2765,690,632,0.9159
+frame0 vs 1.5x,Harris,5046,2223,97,34,0.3505
+frame0 vs 2.0x,SIFT,5720,1657,326,255,0.7822
+frame0 vs 2.0x,Harris,5046,1307,31,6,0.1935
+frame0 vs 3.0x,SIFT,5720,673,103,65,0.6311
+frame0 vs 3.0x,Harris,5046,537,23,0,0.0000

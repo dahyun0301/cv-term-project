@@ -1,8 +1,41 @@
 # sift_detect.py — 스케일 공간, DoG, 극값 탐색 (NumPy only)
 # 참고: Lowe, D.G. (2004). Distinctive image features from scale-invariant keypoints.
 #       IJCV 60(2), 91-110.  https://doi.org/10.1023/B:VISI.0000029664.99615.94
+# 참고: Brown, M. & Lowe, D.G. (2002). Invariant features from interest point groups.
+#       BMVC 2002.  (서브픽셀 보정 출처)
 import numpy as np
 from src.pano.filters import gaussian_blur, downsample_half
+
+
+def _upsample2x(img: np.ndarray) -> np.ndarray:
+    """
+    2× 업샘플링 (NumPy 쌍선형 보간, cv2.resize 금지).
+
+    구현 원리:
+      출력 좌표 r, c를 원본 좌표 r/2, c/2에 매핑한 후
+      바닥(floor) 좌표와 소수부로 쌍선형 가중합.
+    옥타브 ⑦: 작은 특징을 검출하려면 첫 옥타브를 2× 고해상도 공간에서 시작해야 한다.
+    (Lowe 2004 §3.3)
+
+    Returns
+    -------
+    out : (2H, 2W) float64
+    """
+    img = img.astype(np.float64)
+    h, w = img.shape
+    # 출력 픽셀의 원본 좌표 (연속값)
+    r = np.arange(2 * h) / 2.0          # (2H,)
+    c = np.arange(2 * w) / 2.0          # (2W,)
+    r0 = np.clip(np.floor(r).astype(int), 0, h - 2)
+    c0 = np.clip(np.floor(c).astype(int), 0, w - 2)
+    fr = r - r0                           # (2H,) 소수부
+    fc = c - c0                           # (2W,)
+    # 쌍선형 보간: 브로드캐스트로 (2H, 2W) 한 번에 계산
+    out = ((1 - fr[:, None]) * (1 - fc[None, :]) * img[r0[:, None], c0[None, :]] +
+           (1 - fr[:, None]) * fc[None, :]         * img[r0[:, None], (c0 + 1)[None, :]] +
+           fr[:, None]        * (1 - fc[None, :]) * img[(r0 + 1)[:, None], c0[None, :]] +
+           fr[:, None]        * fc[None, :]         * img[(r0 + 1)[:, None], (c0 + 1)[None, :]])
+    return out
 
 
 def build_scale_space(
@@ -10,6 +43,7 @@ def build_scale_space(
     n_octaves: int = 4,
     n_scales: int = 5,
     sigma0: float = 1.6,
+    upsample: bool = False,
 ) -> list[list[np.ndarray]]:
     """
     가우시안 스케일 공간 구성.
@@ -18,9 +52,10 @@ def build_scale_space(
     - s+3개가 필요한 이유: s+2개 DoG → 경계 1개씩 제거 → 내부 s개 탐색
     - 증분 블러: sigma_total[i] = sigma0 * 2^(i/s)
       각 단계에서 추가 sigma_inc = sqrt(total[i]^2 - total[i-1]^2)
-      → 이전 단계 이미지를 재활용해 중복 연산 없이 목표 sigma에 도달
-    - 옥타브 전환: Gaussian[n_scales] (sigma=2*sigma0)를 절반 크기로 줄여
-      다음 옥타브 첫 이미지로 사용. 해상도 절반 = sigma 두 배 = 같은 물리적 크기
+    - 옥타브 전환: Gaussian[n_scales]을 절반 크기로 줄여 다음 옥타브 첫 이미지로 사용
+
+    upsample=True: ⑦ Lowe 2004 §3.3 — 첫 옥타브를 2× 업샘플 이미지에서 시작.
+      sift()에서 _upsample2x로 img를 미리 처리해 전달하므로 이 함수는 그대로 동작.
 
     Returns
     -------
@@ -47,8 +82,7 @@ def dog(scale_space: list[list[np.ndarray]]) -> list[list[np.ndarray]]:
     """
     DoG (Difference of Gaussians) 계산.
 
-    DoG ≈ scale-normalized Laplacian of Gaussian (LoG의 근사):
-      G(x, k*sigma) - G(x, sigma) ≈ (k-1)*sigma^2 * ∇^2 G
+    DoG ≈ scale-normalized LoG의 근사: G(x,k*sigma) - G(x,sigma) ≈ (k-1)*sigma²*∇²G
     옥타브당 (n_scales+3)-1 = (n_scales+2)개 DoG 생성.
 
     Returns
@@ -63,7 +97,7 @@ def dog(scale_space: list[list[np.ndarray]]) -> list[list[np.ndarray]]:
 
 def _subpixel_refine(dogs_oct, s, r, c, max_iter=5):
     """
-    Taylor 1차 전개로 서브픽셀 보정 (Lowe 2004 식 3).
+    Taylor 1차 전개로 서브픽셀 보정 (Brown & Lowe 2002; Lowe 2004 식 3).
 
     offset = -H^{-1} @ g 로 연속 공간의 극값 위치를 추정.
     offset이 0.5를 초과하는 차원이 있으면 위치 갱신 후 재반복.
@@ -117,13 +151,20 @@ def _find_extrema_with_info(
     dogs: list[list[np.ndarray]],
     contrast_thresh: float = 0.03,
     edge_thresh: float = 10.0,
+    subpixel: bool = False,
+    filter_kps: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     DoG 3D 극값 탐색. xy와 각 키포인트의 절대 sigma를 함께 반환.
 
+    플래그:
+      subpixel=False  (강의 버전): 이산 위치 그대로 사용
+      subpixel=True   ② Brown & Lowe 2002: Taylor 전개 서브픽셀·서브스케일 보정
+      filter_kps=False (강의 버전): 모든 극값 통과
+      filter_kps=True  ③ Lowe 2004 §4: 저대비(0.03)·엣지(r=10) 키포인트 제거
+
     극값 판별을 벡터화:
     - 각 스케일 s에서 Dm/D/Dp 세 레이어의 3×3 슬라이스 25개와 비교
-    - 불필요한 중간 큐브 없이 슬라이스 오프셋으로 직접 비교 → 속도 향상
 
     Returns
     -------
@@ -143,7 +184,7 @@ def _find_extrema_with_info(
             D, Dp, Dm = dogs_oct[s], dogs_oct[s + 1], dogs_oct[s - 1]
             center = D[1:-1, 1:-1]   # (H-2, W-2)
 
-            # 벡터화: 25개 이웃 슬라이스와 center를 한꺼번에 비교
+            # 벡터화: 26개 이웃 슬라이스와 center를 한꺼번에 비교
             strict_max = np.ones(center.shape, dtype=bool)
             strict_min = np.ones(center.shape, dtype=bool)
             for layer in (Dm, D, Dp):
@@ -160,29 +201,54 @@ def _find_extrema_with_info(
             for rc in candidates:
                 r0, c0 = int(rc[0]) + 1, int(rc[1]) + 1
 
-                result = _subpixel_refine(dogs_oct, s, r0, c0)
-                if result is None:
-                    continue
-                sr, rr, cr, offset, D_hat = result
+                if subpixel:
+                    # ② Brown & Lowe 2002: Taylor 전개로 서브픽셀 보정
+                    result = _subpixel_refine(dogs_oct, s, r0, c0)
+                    if result is None:
+                        continue
+                    sr, rr, cr, offset, D_hat = result
 
-                # 대비 필터
-                if abs(D_hat) < contrast_thresh:
-                    continue
+                    if filter_kps:
+                        # ③ Lowe 2004 §4: 저대비 제거
+                        if abs(D_hat) < contrast_thresh:
+                            continue
+                        # ③ 엣지 필터 (Lowe 2004 식 10)
+                        D2  = dogs_oct[sr]
+                        if not (1 <= rr < H - 1 and 1 <= cr < W - 1):
+                            continue
+                        Dxx = D2[rr, cr + 1] + D2[rr, cr - 1] - 2 * D2[rr, cr]
+                        Dyy = D2[rr + 1, cr] + D2[rr - 1, cr] - 2 * D2[rr, cr]
+                        Dxy = (D2[rr+1,cr+1] - D2[rr+1,cr-1] -
+                               D2[rr-1,cr+1] + D2[rr-1,cr-1]) * 0.25
+                        tr2  = (Dxx + Dyy) ** 2
+                        det2 = Dxx * Dyy - Dxy * Dxy
+                        if det2 <= 0 or tr2 / det2 >= edge_ratio:
+                            continue
 
-                # 엣지 필터 (Lowe 2004 식 10)
-                D2  = dogs_oct[sr]
-                Dxx = D2[rr, cr + 1] + D2[rr, cr - 1] - 2 * D2[rr, cr]
-                Dyy = D2[rr + 1, cr] + D2[rr - 1, cr] - 2 * D2[rr, cr]
-                Dxy = (D2[rr+1,cr+1] - D2[rr+1,cr-1] -
-                       D2[rr-1,cr+1] + D2[rr-1,cr-1]) * 0.25
-                tr2  = (Dxx + Dyy) ** 2
-                det2 = Dxx * Dyy - Dxy * Dxy
-                if det2 <= 0 or tr2 / det2 >= edge_ratio:
-                    continue
+                    x_orig    = (cr + offset[0]) * scale
+                    y_orig    = (rr + offset[1]) * scale
+                    sigma_abs = 1.6 * (2.0 ** (sr / n_scales)) * scale
 
-                x_orig    = (cr + offset[0]) * scale
-                y_orig    = (rr + offset[1]) * scale
-                sigma_abs = 1.6 * (2.0 ** (sr / n_scales)) * scale
+                else:
+                    # 강의 버전: 이산 위치 그대로 사용
+                    if filter_kps:
+                        # ③ 이산 위치에서도 대비·엣지 필터 적용 가능
+                        if not (1 <= r0 < H - 1 and 1 <= c0 < W - 1):
+                            continue
+                        if abs(D[r0, c0]) < contrast_thresh:
+                            continue
+                        Dxx = D[r0, c0 + 1] + D[r0, c0 - 1] - 2 * D[r0, c0]
+                        Dyy = D[r0 + 1, c0] + D[r0 - 1, c0] - 2 * D[r0, c0]
+                        Dxy = (D[r0+1,c0+1] - D[r0+1,c0-1] -
+                               D[r0-1,c0+1] + D[r0-1,c0-1]) * 0.25
+                        tr2  = (Dxx + Dyy) ** 2
+                        det2 = Dxx * Dyy - Dxy * Dxy
+                        if det2 <= 0 or tr2 / det2 >= edge_ratio:
+                            continue
+
+                    x_orig    = c0 * scale
+                    y_orig    = r0 * scale
+                    sigma_abs = 1.6 * (2.0 ** (s / n_scales)) * scale
 
                 all_xy.append([x_orig, y_orig])
                 all_sigma.append(sigma_abs)
@@ -196,13 +262,16 @@ def find_extrema(
     dogs: list[list[np.ndarray]],
     contrast_thresh: float = 0.03,
     edge_thresh: float = 10.0,
+    subpixel: bool = False,
+    filter_kps: bool = False,
 ) -> np.ndarray:
     """
-    DoG 극값(키포인트) 탐색.
+    DoG 극값(키포인트) 탐색. 공개 API.
 
     Returns
     -------
     xy : (N, 2) float64  — (x, y) = (col, row) 순서
     """
-    xy, _ = _find_extrema_with_info(dogs, contrast_thresh, edge_thresh)
+    xy, _ = _find_extrema_with_info(dogs, contrast_thresh, edge_thresh,
+                                     subpixel=subpixel, filter_kps=filter_kps)
     return xy

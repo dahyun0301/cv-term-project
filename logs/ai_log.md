@@ -53,6 +53,52 @@
 
 ---
 
+## 2026-12-13 — E1 재설계: 강의 버전 베이스라인 + 7개 개선 플래그, E1a/E1b 실험
+
+**요청**: SIFT 기본값을 "강의 버전"(모든 개선 OFF)으로 재설정하고, 7개 개선 사항을 각각 플래그(①rotate_grid, ②subpixel, ③filter_kps, ④trilinear, ⑤multi_ori, ⑥clip_desc, ⑦upsample)로 분리. E1a(Harris vs SIFT, 최종 플래그)와 E1b(강의 버전 베이스라인) 실험 실행.
+
+**생성·수정된 파일**:
+- `src/pano/sift_detect.py` — `subpixel`, `filter_kps` 플래그 추가, `_upsample2x()` 추가, `_find_extrema_with_info()` 플래그 분기
+- `src/pano/sift_desc.py` — `rotate_grid`, `trilinear`, `multi_ori`, `clip_desc` 플래그 추가; `harris_sift()` 추가; `sift()` 7개 플래그 모두 지원; `_assign_oris_multi()` → 3개 반환값(xy, angles, sigmas)으로 변경
+- `experiments/run.py` — `run_e1a()` (Harris vs SIFT 비교), `run_e1b()` (베이스라인 + ablation 스캐폴딩), `get_reference_H()` 추가
+- `results/E1a/` — summary.txt, results.csv, 매칭 시각화 이미지
+- `results/E1b/` — baseline.txt, baseline.csv
+
+**E1a 결과** (최종 버전 ①~⑥ 플래그, set1_take4/frame_000):
+
+| 쌍 | 검출기 | kps_a | kps_b | 매칭 | 정답 | precision |
+|----|--------|-------|-------|------|------|-----------|
+| frame0↔frame1* | SIFT | 5720 | 5624 | 215 | 68 | 31.6% |
+| frame0↔frame1* | Harris | 5046 | 4988 | 225 | 75 | 33.3% |
+| frame0 vs 1.5x | SIFT | 5720 | 2765 | 690 | 632 | **91.6%** |
+| frame0 vs 1.5x | Harris | 5046 | 2223 | 97 | 34 | 35.1% |
+| frame0 vs 2.0x | SIFT | 5720 | 1657 | 326 | 255 | **78.2%** |
+| frame0 vs 2.0x | Harris | 5046 | 1307 | 31 | 6 | 19.4% |
+| frame0 vs 3.0x | SIFT | 5720 | 673 | 103 | 65 | **63.1%** |
+| frame0 vs 3.0x | Harris | 5046 | 537 | 23 | 0 | 0.0% |
+
+*인접 프레임 T: OpenCV SIFT+findHomography 추정값 (참고용)
+
+**E1b 강의 버전 베이스라인 결과** (모든 플래그 OFF):
+
+| 조건 | kps_a | kps_b | 매칭 | 정답 | precision |
+|------|-------|-------|------|------|-----------|
+| 1.5x 축소 | 3100 | 1393 | 732 | 571 | 78.0% |
+| 2.0x 축소 | 3100 | 791 | 547 | 244 | 44.6% |
+| 3.0x 축소 | 3100 | 348 | 247 | 61 | 24.7% |
+| 15deg 회전 | 3100 | 3053 | 187 | 105 | 56.1% |
+| 30deg 회전 | 3100 | 2908 | 47 | 1 | 2.1% |
+| 90deg 회전 | 3100 | 2951 | 48 | 0 | 0.0% |
+
+**디버그 중 발견·수정한 버그**:
+- TypeError: `harris_sift()got an unexpected keyword argument 'subpixel'` — `full_flags` 에 탐색 플래그(subpixel, filter_kps)가 포함돼 있었음. `sift_flags`와 `desc_flags`로 분리해서 수정.
+
+**kept / changed / why**: *(학생 작성)*
+
+**errors found**: *(학생 작성)*
+
+---
+
 ## 2026-12-13 — Harris, SIFT, match NumPy 구현 + E1a/E1b 평가
 
 **요청**: `harris.py`, `sift_detect.py`, `sift_desc.py`, `match.py` NumPy 구현. `tests/eval_e1.py`로 test_pairs E1a/E1b 평가. `results/debug/` 시각화.

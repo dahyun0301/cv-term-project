@@ -253,6 +253,14 @@ E1b 개선 단계 메모: 18:xx~19:41에 개선 7개를 예측 없이 한꺼번�
 
 ---
 
+## 2026-12-13 E1b 1단계 예측: edge_kps (실행 전)
+
+추가 기능: Hessian ratio로 edge response 제거 (Lowe 2004 §4.1, 슬라이드 밖)
+근거: baseline 진단에서 downscale pair 오답 key point의 95~98%가 edge(Hessian ratio > 10)인 반면 정답은 10~34%였다. edge는 한 방향으로만 intensity가 변해 edge를 따라 위치가 모호하고, 같은 edge 위의 key point끼리 descriptor가 비슷해 오매칭이 생긴다.
+예측: edge key point를 제거하면 오답 대부분이 사라지고 정답은 일부만 줄어, downscale pair의 precision이 크게 오를 것이다. 특히 오답이 많던 1.5×와 3×에서 상승 폭이 클 것이고, 1.5×가 2×보다 낮던 역전도 해소될 것이다. 정답 수는 10~35% 정도 줄 것이다. rotation pair도 precision이 소폭 오를 것이다.
+
+---
+
 ## 2026-12-13 — 버그 수정: 방향 히스토그램 Gaussian 가중
 
 **증상**: `_assign_oris_multi`에서 36-bin 방향 히스토그램에 Gaussian weighting(`gauss_w = np.exp(...)`)이 플래그 없이 항상 적용됨. 강의 슬라이드에 없는 기능이므로 baseline에서 OFF여야 함.

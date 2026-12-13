@@ -49,7 +49,7 @@ logs/ai_log.md       AI-use record (goes into the report)
 
 **강의 버전 베이스라인** (둘 다 ON, 나머지 OFF):
 - `rotate_grid=True`  — 강의: 16×16 격자를 dominant orientation만큼 회전
-- `contrast_kps=True` — 강의: |DoG| < threshold 인 약한 키포인트 제거 (26-neighbor 극값 필터)
+- `contrast_kps=True` — 과제 2.2절 필수(슬라이드 밖): |DoG| < threshold 인 약한 키포인트 제거 (26-neighbor 극값 필터)
 
 **논문 추가 플래그** (Lowe 2004 등, 강의 미포함):
 | 플래그 | 설명 |

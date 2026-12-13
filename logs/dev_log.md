@@ -232,24 +232,24 @@ E1b 개선 단계 메모: 18:xx~19:41에 개선 7개를 예측 없이 한꺼번�
 
 **새 baseline 예측 (실행 전)**: window rotation이 포함되므로 30°·90° rotation에서는 무너지지 않을 것이다. 남는 약점은 (1) 36-bin의 10° 양자화로 15° rotation에서 dominant orientation이 평균 5° 어긋나는 것, (2) key point의 36%가 ambiguous orientation인 것, (3) downscale pair에서 descriptor 오매칭일 것이다. contrast threshold로 약한 key point가 빠지므로 이전보다 key point 수는 줄고 precision은 조금 오를 것이다.
 
-**새 baseline 실행 결과** (results/E1b/stepwise/step0_baseline/, 버그 수정 후 최종):
+**새 baseline 실행 결과** (results/E1b/stepwise/step0_baseline/, gradient 버그 수정 + _ambiguous_ratio 수정 후 최종):
 
 | 조건 | kps_a | kps_b | 매칭 | 정답 | precision |
 |------|-------|-------|------|------|-----------|
-| 1.5x 축소 | 1515 | 938 | 208 | 117 | 56.2% |
-| 2.0x 축소 | 1515 | 541 | 88 | 67 | 76.1% |
-| 3.0x 축소 | 1515 | 221 | 82 | 19 | 23.2% |
-| 15deg 회전 | 1515 | 2993 | 77 | 67 | 87.0% |
-| 30deg 회전 | 1515 | 2748 | 258 | 191 | 74.0% |
-| 90deg 회전 | 1515 | 1355 | 816 | 809 | 99.1% |
+| 1.5× 축소 | 1515 | 938 | 607 | 487 | 80.2% |
+| 2.0× 축소 | 1515 | 541 | 425 | 377 | 88.7% |
+| 3.0× 축소 | 1515 | 221 | 199 | 152 | 76.4% |
+| 15° 회전 | 1515 | 2993 | 232 | 168 | 72.4% |
+| 30° 회전 | 1515 | 2748 | 664 | 412 | 62.0% |
+| 90° 회전 | 1515 | 1355 | 796 | 776 | 97.5% |
 
 **진단 주요 소견**:
-- [1] 방향 추정: 90°=99.8% ±10°(중앙오차 0°), 30°=77.2%(0°), 15°=72.2%(5°) → rotate_grid 효과로 90° 완벽
-- [2] 방향 애매함: 1515 kp 중 51.4%(778개)가 2번째 봉우리 ≥80% → multi_ori 개선 여지
-- [3] 오답 성격: 오답_저대비=0.0%(contrast_kps 효과), 오답_엣지≈95~98% → edge_kps가 다음 개선 대상
-- [4] 디스크립터 안정성: 2× ratio avg=0.903(ratio<0.75 비율 30.5%), 3× ratio avg=0.907(29.8%) → subpixel 개선 여지
+- [1] 방향 추정: 90°=98.8% ±10°(중앙오차 0°), 30°=78.8%(0°), 15°=61.7%(5°) → rotate_grid 효과로 90° 우수
+- [2] 방향 애매함: 1515 kp 중 49.2%(746개)가 2번째 봉우리 ≥80% (수정된 함수: scale_space + octave 반경)
+- [3] 오답_엣지 / 정답_엣지: 1.5×=78.3%/64.5%(1.21배), 2×=83.3%/59.9%(1.39배), 3×=80.9%/46.7%(1.73배) → 사전 기준 2배 미달
+- [4] true avg: 1.5×=0.280(ratio<0.75=63.3%), 2×=0.193(76.9%), 3×=0.342(80.5%) → scale 양자화 영향
 
-**예측과 비교**: 90° 완벽, 30° 양호 → 예측 맞음. kp 수 1515개로 줄었으며 rotation precision은 개선됨 → 예측 맞음. 1.5x 축소 precision 56.2%는 예상보다 낮음 (Gaussian 가중 제거로 방향 불안정성 증가). 3× 축소 precision 23.2%는 여전히 낮으며, 오답이 거의 모두 엣지 kp.
+**예측과 비교**: 90° 우수, 30° 양호 → 예측 맞음. kp 수 1515개로 줄었으며 rotation precision 개선됨 → 예측 맞음. gradient 버그 수정 후 downscale precision이 크게 올랐으나 1.5×(80.2%) < 2×(88.7%) 역전은 baseline에서 여전히 존재함.
 
 ---
 
@@ -364,3 +364,30 @@ step1~3의 예측은 이전에 커밋한 내용을 그대로 사용한다. 예�
 - step2 subpixel: step1 이후 1.5× 또는 3×의 scale 비율 ±10% 안 비율이 2×보다 낮거나, 1.5× precision이 2×보다 낮을 때
 - step3 ori_gauss: step2 이후 ambiguous orientation 비율이 30% 이상일 때
 조건이 맞지 않으면 해당 step은 넣지 않고 멈춘다.
+
+---
+
+## 2026-12-13 — gradient 버그 수정 (Round 3 → Round 4)
+
+**증상**: `_assign_oris_multi`와 `_describe_multi`가 각 키포인트의 scale에 맞는 Gaussian blurred 이미지 대신 원본 gray 이미지에서 gradient를 계산했다. 또한 orientation 창 반경이 옥타브 좌표 기준이 아니라 원본 좌표 기준이었다.
+
+**변경**:
+- `src/pano/sift_detect.py` `_find_extrema_with_info`: 반환값에 `oct_idxs`, `s_idxs` 추가 (각 키포인트가 속한 octave·scale 인덱스)
+- `src/pano/sift_desc.py` `_assign_oris_multi`: 시그니처 변경 (`img` → `scale_space, oct_idxs, s_idxs`), 반환값에 `oct_out, s_out` 추가. gradient를 `scale_space[oct][s+1]` blurred 이미지에서 계산. 창 반경을 `round(8 × sigma_oct)` 옥타브 픽셀로 변경
+- `src/pano/sift_desc.py` `_describe_multi`: 같은 방식으로 scale_space 기반 gradient 계산 및 옥타브 좌표계 샘플링으로 변경
+- `assign_orientations`, `describe`, `harris_sift`, `sift` (공개 API): 내부에 pseudo scale_space 구성 또는 `ss`를 직접 전달하도록 갱신 — 외부 시그니처 변경 없음
+- 실험 스크립트 7개(`diag_e1b_baseline.py`, `diag_step0~3`, `_step1_report`, `diag_contrast`): 새 내부 API 호출 방식으로 갱신
+
+**효과**: 이전 Round 3 결과(`results/E1b/exploratory/round3_gradient_bug/`)보다 blur된 이미지의 gradient를 쓰므로 orientation 히스토그램이 더 부드럽고, 샘플링 범위가 octave 해상도에 맞게 좁아진다. step0~step3 모두 새 baseline부터 재실행한다.
+
+---
+
+## 2026-12-14 E1b 재시작 (A안): 수정된 baseline 기반 순서
+이전 step1~3 결과(사전 기준 미달 상태로 진행)는 폐기하고 results/E1b/exploratory/round4_discarded/에 보관한다. 각 step은 직전 step의 결과와 진단에서 가장 큰 한계를 보고 하나씩 정한다.
+
+baseline 진단 요약: precision 1.5× 80.2%, 2× 88.7%, 3× 76.4%, 15° 72.4%, 30° 62.1%, 90° 97.5%. ambiguous orientation 49.2%. dominant orientation ±10° 안 비율 15° 61.7%(median 5°), 30° 78.8%(median 0°), 90° 98.8%. 가장 약한 조건은 rotation(30°, 15°)이다.
+
+### step1 ori_gauss (Lowe 2004 §5, 슬라이드 밖)
+기능: dominant orientation을 구하는 36-bin histogram에 Gaussian weighting(σ = 1.5 × key point scale) 적용
+근거: 가장 약한 조건이 rotation(30° 62.1%)이고, key point의 49.2%가 ambiguous orientation이다. 30°에서 21%, 15°에서 38%의 key point 쌍이 dominant orientation 오차 10°를 넘는다. window 가장자리 gradient가 중심과 같은 비중으로 histogram에 더해져 peak가 쉽게 바뀐다.
+예측: ambiguous orientation이 줄고(30%대), 30°·15°의 ±10° 안 비율과 precision·정답 수가 오를 것이다. 15° median error 5°는 양자화 때문이라 그대로일 것이다. downscale은 orientation이 주원인이 아니라 변화가 작을 것이다.

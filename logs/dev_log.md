@@ -268,3 +268,11 @@ E1b 개선 단계 메모: 18:xx~19:41에 개선 7개를 예측 없이 한꺼번�
 **변경**: `multi_ori` 플래그에 Gaussian 가중을 묶음 (Lowe 2004 §5에서 Gaussian 가중과 복수 orientation 탐색이 함께 기술됨). `multi_ori=False`(강의 버전)에서는 단순 히스토그램 사용.
 
 **효과**: 방향 추정의 선택성이 낮아져(균일 가중 → 더 많은 방향에 에너지 분산) 방향 애매함 44.1% → 51.4%로 증가. 1.5x 축소 precision 83.2% → 56.2%로 하락(더 많은 오매칭 발생). 90° 회전 precision은 99.0% → 99.1%로 유지.
+
+---
+
+## 2026-12-13 E1b 2단계 예측: ori_gauss (실행 전)
+추가 기능: dominant orientation을 구하는 36-bin histogram에 Gaussian weighting (σ = 1.5 × key point scale) 적용 (Lowe 2004 §5, 슬라이드 밖)
+근거: step1 이후에도 key point의 53.8%가 ambiguous orientation(second peak ≥ 80%)이다. window 가장자리의 gradient는 downscale이나 rotation으로 window에 들어오는 내용이 달라지기 쉬운데, 지금은 중심과 같은 비중으로 histogram에 더해진다.
+참고: baseline 검증 중 이 기능이 의도치 않게 켜져 있던 것을 발견해 제거했고, 그때(edge 제거 전 상태) ambiguous orientation이 36%→51%로 늘고 1.5× precision이 83%→56%로 떨어지는 것을 관찰했다.
+예측: 중심 가까운 gradient에 가중치가 실려 dominant orientation이 안정되므로, ambiguous orientation 비율이 줄고 rotation pair의 orientation 오차가 줄 것이다. 그 결과 모든 조건에서 정답 수가 늘고, precision은 소폭 오를 것이다. 상승은 orientation 의존이 큰 15° rotation과 1.5× downscale에서 가장 클 것이다.

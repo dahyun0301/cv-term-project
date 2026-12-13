@@ -1,5 +1,26 @@
-window rotation과 contrast threshold가 빠진 잘못된 baseline 기반 결과.
+# E1b 탐색 실행 이력
 
-강의 슬라이드와 과제 PDF 2.2절("a 16×16 window turned to that orientation", "26-neighbor extrema above a contrast threshold")을 재확인한 결과, 초기 baseline에 rotate_grid=True와 contrast_kps=True가 누락되어 있었다. 이 폴더의 모든 결과(diag_baseline.txt, step1_rotate_grid.csv, baseline.*, e1b_all.csv, e1b_summary.txt, s7_final_*.jpg)는 잘못된 baseline을 기반으로 한 탐색용 실행이다.
+E1b stepwise 실험은 아래 3라운드에 걸쳐 진행됐다.
+각 라운드는 발견된 구현 오류를 수정한 뒤 처음부터 재실행했다.
+보고서의 E1b 개선 결과는 **stepwise/** (최종 Round 4, 버그 없음) 에서 가져온다.
 
-강의 버전의 실패 원인을 분석하지 않고, 원 논문에서 강의에 없는 기능 7개를 예측 없이 한꺼번에 누적 추가해 본 탐색용 실행도 포함한다. 이후 베이스라인 진단 결과를 근거로 기능별 추가 여부를 하나씩 판단해 다시 실행한다(results/E1b/stepwise/). 보고서의 E1b 개선 결과는 stepwise 결과를 사용한다.
+| 라운드 | 폴더 | 날짜 | 오류 내용 | 커밋 |
+|--------|------|------|-----------|------|
+| Round 1 | `round1_no_rotation/` | 2026-12-13 이전 | baseline에 `rotate_grid=False`, `contrast_kps=False` — 강의 슬라이드 항목 누락 | `f63f520` |
+| Round 2 | `round2_ori_gauss_on/` | 2026-12-13 | `ori_gauss` Gaussian 가중이 플래그 없이 항상 적용 — 강의 버전 baseline에서 제외해야 함 | `b2f0143` (fix) |
+| Round 3 | `round3_gradient_bug/` | 2026-12-13 | orientation histogram과 descriptor의 gradient를 scale_space blurred 이미지가 아닌 원본 이미지에서 계산 | `16fe752` (plan), `f989936` (multi_ori 분리) |
+| Round 4 | `../stepwise/` (현재) | 2026-12-13 | 버그 없음 — 모든 오류 수정 후 재실행 | 현재 작업 |
+
+## Round 1: rotate_grid 누락 (`round1_no_rotation/`)
+강의 슬라이드 "16×16 window turned to that orientation"과 과제 2.2절 contrast threshold 항목이
+초기 baseline에 반영되지 않은 상태. 탐색용으로 7개 플래그를 한꺼번에 누적 추가한 결과도 포함.
+
+## Round 2: ori_gauss 항상 ON (`round2_ori_gauss_on/`)
+`_assign_oris_multi`에서 36-bin 방향 히스토그램 Gaussian 가중(`np.exp(...)`)이 플래그 없이
+코드에 하드코딩되어 항상 적용됐다. 강의 버전 baseline에서는 OFF가 맞으므로 수정.
+결과 파일 없음 (baseline 진단 단계에서 발견·수정, stepwise 미실행).
+
+## Round 3: gradient 원본 이미지 사용 (`round3_gradient_bug/`)
+`_assign_oris_multi`와 `_describe_multi`가 Lowe 2004 §5·§6이 명시한
+"selected scale의 Gaussian blurred 이미지" 대신 원본 gray 이미지에서 gradient를 계산했다.
+또한 orientation 창 반경이 옥타브 좌표가 아닌 원본 좌표로 계산됐다.

@@ -40,22 +40,22 @@ EDGE_RATIO   = (EDGE_THR + 1) ** 2 / EDGE_THR   # ≈ 12.1
 # ── 내부 파이프라인 (angle/sigma 접근용) ─────────────────────────────────────
 
 def _baseline_pipeline(gray):
-    """새 baseline: rotate_grid=True, contrast_kps=True로 xy/desc/angles/sigmas 반환."""
+    """새 baseline: rotate_grid=True, contrast_kps=True.
+    xy/desc/angles/sigmas 외에 ss, 검출 결과(xy_det/sigs/oct/s)도 반환."""
     gray = gray.astype(np.float64)
     ss   = build_scale_space(gray, N_OCT, N_SC, SIG0)
     dgs  = dog(ss)
-    xy_det, sigs_det = _find_extrema_with_info(dgs, subpixel=False,
-                                                contrast_kps=True, edge_kps=False)
+    xy_det, sigs_det, oct_idxs, s_idxs = _find_extrema_with_info(dgs, subpixel=False,
+                                                                   contrast_kps=True, edge_kps=False)
+    z2 = np.zeros((0, 2), np.float64); z1 = np.zeros(0, np.float64); zi = np.zeros(0, int)
     if len(xy_det) == 0:
-        z2 = np.zeros((0, 2), np.float64)
-        z1 = np.zeros(0, np.float64)
-        return z2, np.zeros((0, 128), np.float32), z1, z1
+        return z2, np.zeros((0, 128), np.float32), z1, z1, ss, z2, z1, zi, zi
     # ori_gauss=False: 강의 버전 — 단순 magnitude 히스토그램
-    xy_ori, ang_ori, sig_ori = _assign_oris_multi(gray, xy_det, sigs_det,
-                                                   multi_ori=False, ori_gauss=False)
-    desc = _describe_multi(gray, xy_ori, ang_ori, sig_ori,
+    xy_ori, ang_ori, sig_ori, oct_ori, s_ori = _assign_oris_multi(
+        ss, xy_det, sigs_det, oct_idxs, s_idxs, multi_ori=False, ori_gauss=False)
+    desc = _describe_multi(ss, xy_ori, ang_ori, sig_ori, oct_ori, s_ori,
                            rotate_grid=True, trilinear=False, clip_desc=False)
-    return xy_ori, desc, ang_ori, sig_ori
+    return xy_ori, desc, ang_ori, sig_ori, ss, xy_det, sigs_det, oct_idxs, s_idxs
 
 
 def _quality_info(gray):
@@ -129,28 +129,50 @@ def _find_reproj_pairs(xy_a, sig_a, xy_b, sig_b, T, pos_tol=2.0, scale_tol=0.5):
     return np.array(ia, int), np.array(ib, int)
 
 
-def _ambiguous_ratio(gray, xy_det, sig_det):
+def _ambiguous_ratio(scale_space, xy_det, sig_det, oct_idxs, s_idxs, ori_gauss=False):
     """방향 히스토그램 2번째 봉우리 ≥ 80% 최고점 비율.
-    baseline (ori_gauss=False): 단순 magnitude 히스토그램으로 계산."""
-    gray = gray.astype(np.float64)
-    H, W = gray.shape
-    _, _, mag_img, ang_img = grad_fn(gray)
+    _assign_oris_multi와 동일 조건: scale_space[oct][s+1] 이미지, octave 좌표 반경."""
     n_bins = 36
     bin_w  = 2 * np.pi / n_bins
+    grad_cache = {}
     ambig = total = 0
     for i in range(len(xy_det)):
-        s  = float(sig_det[i])
-        ws = 1.5 * s
-        r  = max(int(round(3.0 * ws)), 1)
-        cx, cy = xy_det[i, 0], xy_det[i, 1]
-        ci, ri = int(round(cx)), int(round(cy))
-        r0 = max(ri-r, 0); r1 = min(ri+r+1, H)
-        c0 = max(ci-r, 0); c1 = min(ci+r+1, W)
+        oct_idx   = int(oct_idxs[i])
+        s_idx     = int(s_idxs[i])
+        sigma_abs = float(sig_det[i])
+        oct_scale = 2.0 ** oct_idx
+        sigma_oct = sigma_abs / oct_scale       # octave 좌표계 sigma
+        r = max(int(round(8.0 * sigma_oct)), 1) # octave 좌표계 반경
+
+        key = (oct_idx, s_idx)
+        if key not in grad_cache:
+            img = scale_space[oct_idx][s_idx + 1]
+            _, _, mag_img, ang_img = grad_fn(img.astype(np.float64))
+            grad_cache[key] = (mag_img, ang_img)
+        mag_img, ang_img = grad_cache[key]
+        Ho, Wo = mag_img.shape
+
+        cx_oct = xy_det[i, 0] / oct_scale
+        cy_oct = xy_det[i, 1] / oct_scale
+        ci_oct = int(round(cx_oct))
+        ri_oct = int(round(cy_oct))
+        r0 = max(ri_oct - r, 0); r1 = min(ri_oct + r + 1, Ho)
+        c0 = max(ci_oct - r, 0); c1 = min(ci_oct + r + 1, Wo)
         if r1 <= r0 or c1 <= c0:
             continue
-        a    = ang_img[r0:r1, c0:c1] % (2*np.pi)
+
+        mags = mag_img[r0:r1, c0:c1]
+        angs = ang_img[r0:r1, c0:c1] % (2 * np.pi)
+
+        if ori_gauss:
+            sigma_w = 1.5 * sigma_oct
+            rows = np.arange(r0, r1) - ri_oct
+            cols = np.arange(c0, c1) - ci_oct
+            RR, CC = np.meshgrid(rows, cols, indexing='ij')
+            mags = mags * np.exp(-(RR**2 + CC**2) / (2 * sigma_w**2))
+
         hist = np.zeros(n_bins)
-        np.add.at(hist, (a / bin_w).astype(int) % n_bins, mag_img[r0:r1, c0:c1])
+        np.add.at(hist, (angs / bin_w).astype(int) % n_bins, mags)
         pk = hist.max()
         if pk == 0:
             continue
@@ -176,14 +198,14 @@ lines = ["=" * 70,
 
 print(lines[1])
 print("frame0 baseline 파이프라인 실행 중...")
-xy0, desc0, ang0, sig0 = _baseline_pipeline(gray0)
+xy0, desc0, ang0, sig0, ss0, xy_det0, sigs_det0, oct_idxs0, s_idxs0 = _baseline_pipeline(gray0)
 print(f"  검출 kp: {len(xy0)}개")
 lines.append(f"frame0 kps: {len(xy0)}")
 lines.append("")
 
 # ── [매칭] 6개 조건 ──────────────────────────────────────────────────────────
 print("\n[매칭] 6개 조건")
-lines += ["[매칭] 6개 조건",
+lines += ["[매칭] 6개 조건 (baseline: rotate_grid=T, contrast_kps=T, 나머지 OFF)",
           f"  {'조건':<12}  {'kps_a':>5}  {'kps_b':>5}  {'매칭':>5}  {'정답':>5}  {'precision':>9}"]
 
 conditions = []
@@ -219,7 +241,7 @@ with open(csv_path, 'w', newline='', encoding='utf-8') as f:
 
 # ── [2] 방향 애매함 ───────────────────────────────────────────────────────────
 print("\n[2] 방향 히스토그램 계산 중...")
-ambig_ratio, total_kp, ambig_kp = _ambiguous_ratio(gray0, xy0, sig0)
+ambig_ratio, total_kp, ambig_kp = _ambiguous_ratio(ss0, xy_det0, sigs_det0, oct_idxs0, s_idxs0)
 lines += [
     "[2] 방향이 애매한 점 비율 (frame0, baseline, ori_gauss=False)",
     f"    전체 kp={total_kp}개  2번째 봉우리 >=80% = {ambig_kp}개 ({ambig_ratio:.1%})",
@@ -234,7 +256,7 @@ lines += ["[1] 방향 추정 정확도 (회전본 쌍, baseline)",
 
 for deg in (15, 30, 90):
     img_rot, T = rotated_copy(gray0, deg)
-    xy_r, desc_r, ang_r, sig_r = _baseline_pipeline(img_rot)
+    xy_r, desc_r, ang_r, sig_r, *_ = _baseline_pipeline(img_rot)
     ia, ib = _find_reproj_pairs(xy0, sig0, xy_r, sig_r, T, pos_tol=2.0, scale_tol=0.5)
     if len(ia) == 0:
         lines.append(f"  {deg:>4}°  재검출 쌍 없음")
@@ -301,7 +323,7 @@ lines += ["[4] 축소본 디스크립터 안정성 (재검출 쌍, pos_tol=2px, 
 wrong_dist_data = {}
 for factor in (1.5, 2.0, 3.0):
     img_ds, T = downscaled_copy(gray0, factor)
-    xy_ds, desc_ds, _, sig_ds = _baseline_pipeline(img_ds)
+    xy_ds, desc_ds, _, sig_ds, *_ = _baseline_pipeline(img_ds)
     ia, ib = _find_reproj_pairs(xy0, sig0, xy_ds, sig_ds, T, pos_tol=2.0, scale_tol=0.5)
     if len(ia) == 0:
         lines.append(f"  {factor:.1f}x  재검출 쌍 없음")
@@ -368,7 +390,7 @@ lines.append(f"  (n_oct={N_OCT}, n_sc={N_SC}, sigma0={SIG0}의 이산 sigma 집�
 
 for factor in (1.5, 2.0, 3.0):
     img_ds, T = downscaled_copy(gray0, factor)
-    xy_ds, desc_ds, _, sig_ds = _baseline_pipeline(img_ds)
+    xy_ds, desc_ds, _, sig_ds, *_ = _baseline_pipeline(img_ds)
 
     # scale_tol 느슨하게(2.0) — 위치만 맞으면 모두 포함
     ia, ib = _find_reproj_pairs(xy0, sig0, xy_ds, sig_ds, T,

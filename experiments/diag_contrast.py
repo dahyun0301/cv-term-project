@@ -42,11 +42,14 @@ def find_extrema_with_dog(gray, n_octaves=N_OCTAVES, n_scales=N_SCALES, sigma0=S
     강의 버전(subpixel=False, contrast_kps=False)으로 DoG 극값을 찾으면서
     각 키포인트의 |DoG| 값을 함께 기록한다.
     sift_detect._find_extrema_with_info를 수정하지 않고 여기서 복제.
+
+    Returns: (xy, sigmas, absdog, scale_space, oct_idxs, s_idxs)
     """
     ss   = build_scale_space(gray.astype(np.float64), n_octaves, n_scales, sigma0)
     dogs = dog(ss)
 
     all_xy, all_sigma, all_absdog = [], [], []
+    all_oct, all_s = [], []
 
     for oct_idx, dogs_oct in enumerate(dogs):
         scale = 2 ** oct_idx
@@ -74,12 +77,18 @@ def find_extrema_with_dog(gray, n_octaves=N_OCTAVES, n_scales=N_SCALES, sigma0=S
                 all_xy.append([c0 * scale, r0 * scale])
                 all_sigma.append(sigma_abs)
                 all_absdog.append(abs(D[r0, c0]))
+                all_oct.append(oct_idx)
+                all_s.append(s)
 
     if not all_xy:
-        return np.zeros((0, 2)), np.zeros(0), np.zeros(0)
+        return (np.zeros((0, 2)), np.zeros(0), np.zeros(0), ss,
+                np.zeros(0, int), np.zeros(0, int))
     return (np.array(all_xy, np.float64),
             np.array(all_sigma, np.float64),
-            np.array(all_absdog, np.float64))
+            np.array(all_absdog, np.float64),
+            ss,
+            np.array(all_oct, int),
+            np.array(all_s, int))
 
 
 def show_dog_distribution(absdog):
@@ -135,7 +144,7 @@ def compute_equiv_thresh(n_scales_lowe=3, n_scales_ours=N_SCALES,
 
 # ── (4) 저대비 점 비율 — 2×·3× 축소 ─────────────────────────────────────────
 
-def describe_at(gray, xy, sigmas, n_octaves=N_OCTAVES, n_scales=N_SCALES, sigma0=SIGMA0):
+def describe_at(ss, xy, sigmas, oct_idxs, s_idxs):
     """
     강의 버전 기술자 계산 (sift_desc._describe_multi 래퍼).
     방향은 단일 방향으로 먼저 구한 뒤 기술.
@@ -143,10 +152,11 @@ def describe_at(gray, xy, sigmas, n_octaves=N_OCTAVES, n_scales=N_SCALES, sigma0
     from src.pano.sift_desc import _assign_oris_multi, _describe_multi
     if len(xy) == 0:
         return np.zeros((0, 128), np.float32)
-    xy_o, ang_o, sig_o = _assign_oris_multi(gray, xy, sigmas, multi_ori=False)
+    xy_o, ang_o, sig_o, oct_o, s_o = _assign_oris_multi(
+        ss, xy, sigmas, oct_idxs, s_idxs, multi_ori=False)
     if len(xy_o) == 0:
         return np.zeros((0, 128), np.float32)
-    desc = _describe_multi(gray, xy_o, ang_o, sig_o,
+    desc = _describe_multi(ss, xy_o, ang_o, sig_o, oct_o, s_o,
                            rotate_grid=False, trilinear=False, clip_desc=False)
     return xy_o, desc, sig_o   # multi-ori 없이 그대로 반환
 
@@ -162,17 +172,18 @@ def analyze_lowcontrast_in_matches(gray_orig, factor, thresh_equiv, label):
     gray_small, T = downscaled_copy(gray_orig, factor)
 
     # 원본
-    xy_a, sig_a, adog_a = find_extrema_with_dog(gray_orig)
-    # multi_ori 없이 assign_oris
+    xy_a, sig_a, adog_a, ss_a, oct_a, s_a = find_extrema_with_dog(gray_orig)
     from src.pano.sift_desc import _assign_oris_multi, _describe_multi
-    xy_ao, ang_ao, sig_ao = _assign_oris_multi(gray_orig, xy_a, sig_a, multi_ori=False)
-    desc_a = _describe_multi(gray_orig, xy_ao, ang_ao, sig_ao,
+    xy_ao, ang_ao, sig_ao, oct_ao, s_ao = _assign_oris_multi(
+        ss_a, xy_a, sig_a, oct_a, s_a, multi_ori=False)
+    desc_a = _describe_multi(ss_a, xy_ao, ang_ao, sig_ao, oct_ao, s_ao,
                              rotate_grid=False, trilinear=False, clip_desc=False)
 
     # 축소본
-    xy_b, sig_b, adog_b = find_extrema_with_dog(gray_small)
-    xy_bo, ang_bo, sig_bo = _assign_oris_multi(gray_small, xy_b, sig_b, multi_ori=False)
-    desc_b = _describe_multi(gray_small, xy_bo, ang_bo, sig_bo,
+    xy_b, sig_b, adog_b, ss_b, oct_b, s_b = find_extrema_with_dog(gray_small)
+    xy_bo, ang_bo, sig_bo, oct_bo, s_bo = _assign_oris_multi(
+        ss_b, xy_b, sig_b, oct_b, s_b, multi_ori=False)
+    desc_b = _describe_multi(ss_b, xy_bo, ang_bo, sig_bo, oct_bo, s_bo,
                              rotate_grid=False, trilinear=False, clip_desc=False)
 
     # 방향 할당 후 xy가 바뀔 수 있으므로 대응하는 |DoG|를 재매핑
@@ -247,7 +258,7 @@ def main():
     check_image_range(gray)
 
     print("\n  (DoG 극값 탐색 중, 잠시 기다려주세요...)")
-    xy, sigmas, absdog = find_extrema_with_dog(gray)
+    xy, sigmas, absdog, _, _, _ = find_extrema_with_dog(gray)
     show_dog_distribution(absdog)
 
     thresh_equiv = compute_equiv_thresh()

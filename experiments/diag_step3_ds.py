@@ -36,15 +36,15 @@ def _pipeline(gray, ori_gauss=False):
     g = gray.astype(np.float64)
     ss = build_scale_space(g, N_OCT, N_SC, SIG0)
     dgs = dog(ss)
-    xy_det, sigs_det = _find_extrema_with_info(dgs, subpixel=True,
-                                                contrast_kps=True, edge_kps=True)
+    xy_det, sigs_det, oct_idxs, s_idxs = _find_extrema_with_info(dgs, subpixel=True,
+                                                                   contrast_kps=True, edge_kps=True)
     if len(xy_det) == 0:
         return (np.zeros((0,2),np.float64), np.zeros((0,128),np.float32),
                 np.zeros(0,np.float64), np.zeros(0,np.float64))
-    xy_ori, ang_ori, sig_ori = _assign_oris_multi(g, xy_det, sigs_det,
-                                                   multi_ori=False, ori_gauss=ori_gauss)
+    xy_ori, ang_ori, sig_ori, oct_ori, s_ori = _assign_oris_multi(
+        ss, xy_det, sigs_det, oct_idxs, s_idxs, multi_ori=False, ori_gauss=ori_gauss)
     from src.pano.sift_desc import _describe_multi
-    desc = _describe_multi(g, xy_ori, ang_ori, sig_ori,
+    desc = _describe_multi(ss, xy_ori, ang_ori, sig_ori, oct_ori, s_ori,
                            rotate_grid=True, trilinear=False, clip_desc=False)
     return xy_ori, desc, ang_ori, sig_ori
 

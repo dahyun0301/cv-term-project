@@ -154,9 +154,9 @@ def _find_extrema_with_info(
     subpixel: bool = False,
     contrast_kps: bool = False,
     edge_kps: bool = False,
-) -> tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
-    DoG 3D 극값 탐색. xy와 각 키포인트의 절대 sigma를 함께 반환.
+    DoG 3D 극값 탐색. xy, sigma, octave 인덱스, scale 인덱스를 함께 반환.
 
     contrast_thresh: None이면 이미지 범위·n_scales에 맞춰 자동 계산.
       Lowe 2004 기준값 0.03은 [0,1] 이미지, n_scales=3 가정.
@@ -173,8 +173,10 @@ def _find_extrema_with_info(
 
     Returns
     -------
-    xy     : (N, 2) float64 — 원본 이미지 좌표 (x=col, y=row)
-    sigmas : (N,)  float64 — 키포인트별 절대 sigma 값
+    xy       : (N, 2) float64 — 원본 이미지 좌표 (x=col, y=row)
+    sigmas   : (N,)  float64 — 키포인트별 절대 sigma 값
+    oct_idxs : (N,)  int    — 옥타브 인덱스 (gradient 이미지 조회용)
+    s_idxs   : (N,)  int    — scale 인덱스  (gradient 이미지 조회용)
     """
     n_scales   = len(dogs[0]) - 2   # dogs = n_scales+2 per octave
 
@@ -189,7 +191,7 @@ def _find_extrema_with_info(
 
     edge_ratio = (edge_thresh + 1.0) ** 2 / edge_thresh
 
-    all_xy, all_sigma = [], []
+    all_xy, all_sigma, all_oct, all_s = [], [], [], []
 
     for oct_idx, dogs_oct in enumerate(dogs):
         scale = 2 ** oct_idx
@@ -244,6 +246,7 @@ def _find_extrema_with_info(
                     x_orig    = (cr + offset[0]) * scale
                     y_orig    = (rr + offset[1]) * scale
                     sigma_abs = 1.6 * (2.0 ** (sr / n_scales)) * scale
+                    _oct = oct_idx; _s = sr
 
                 else:
                     # 이산 위치 그대로 사용
@@ -269,13 +272,18 @@ def _find_extrema_with_info(
                     x_orig    = c0 * scale
                     y_orig    = r0 * scale
                     sigma_abs = 1.6 * (2.0 ** (s / n_scales)) * scale
+                    _oct = oct_idx; _s = s
 
                 all_xy.append([x_orig, y_orig])
                 all_sigma.append(sigma_abs)
+                all_oct.append(_oct)
+                all_s.append(_s)
 
     if not all_xy:
-        return np.zeros((0, 2), np.float64), np.zeros(0, np.float64)
-    return np.array(all_xy, np.float64), np.array(all_sigma, np.float64)
+        return (np.zeros((0, 2), np.float64), np.zeros(0, np.float64),
+                np.zeros(0, int), np.zeros(0, int))
+    return (np.array(all_xy, np.float64), np.array(all_sigma, np.float64),
+            np.array(all_oct, int), np.array(all_s, int))
 
 
 def find_extrema(
@@ -293,8 +301,8 @@ def find_extrema(
     -------
     xy : (N, 2) float64  — (x, y) = (col, row) 순서
     """
-    xy, _ = _find_extrema_with_info(dogs, contrast_thresh, edge_thresh,
-                                     subpixel=subpixel,
-                                     contrast_kps=contrast_kps,
-                                     edge_kps=edge_kps)
+    xy, _, _, _ = _find_extrema_with_info(dogs, contrast_thresh, edge_thresh,
+                                           subpixel=subpixel,
+                                           contrast_kps=contrast_kps,
+                                           edge_kps=edge_kps)
     return xy

@@ -40,13 +40,13 @@ def _baseline_pipeline(gray):
     gray = gray.astype(np.float64)
     ss   = build_scale_space(gray, N_OCT, N_SC, SIG0)
     dgs  = dog(ss)
-    xy_det, sigs_det = _find_extrema_with_info(dgs, subpixel=False, contrast_kps=False, edge_kps=False)
+    xy_det, sigs_det, oct_idxs, s_idxs = _find_extrema_with_info(dgs, subpixel=False, contrast_kps=False, edge_kps=False)
     if len(xy_det) == 0:
         z2 = np.zeros((0, 2), np.float64)
         z1 = np.zeros(0,      np.float64)
         return z2, np.zeros((0, 128), np.float32), z1, z1
-    xy_ori, ang_ori, sig_ori = _assign_oris_multi(gray, xy_det, sigs_det, multi_ori=False)
-    desc = _describe_multi(gray, xy_ori, ang_ori, sig_ori,
+    xy_ori, ang_ori, sig_ori, oct_ori, s_ori = _assign_oris_multi(ss, xy_det, sigs_det, oct_idxs, s_idxs, multi_ori=False)
+    desc = _describe_multi(ss, xy_ori, ang_ori, sig_ori, oct_ori, s_ori,
                            rotate_grid=False, trilinear=False, clip_desc=False)
     return xy_ori, desc, ang_ori, sig_ori
 

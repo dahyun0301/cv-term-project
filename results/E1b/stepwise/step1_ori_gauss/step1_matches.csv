@@ -1,0 +1,13 @@
+version,condition,kps_a,kps_b,matches,correct,precision
+baseline,1.5x 축소,1515,938,607,487,0.8023
+step1_ori_gauss,1.5x 축소,1515,938,643,504,0.7838
+baseline,2.0x 축소,1515,541,425,377,0.8871
+step1_ori_gauss,2.0x 축소,1515,541,439,375,0.8542
+baseline,3.0x 축소,1515,221,199,152,0.7638
+step1_ori_gauss,3.0x 축소,1515,221,236,160,0.6780
+baseline,15deg 회전,1515,2993,232,168,0.7241
+step1_ori_gauss,15deg 회전,1515,2993,328,245,0.7470
+baseline,30deg 회전,1515,2748,664,412,0.6205
+step1_ori_gauss,30deg 회전,1515,2748,787,482,0.6125
+baseline,90deg 회전,1515,1355,796,776,0.9749
+step1_ori_gauss,90deg 회전,1515,1355,820,788,0.9610

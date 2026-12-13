@@ -2,7 +2,7 @@
 # 참고: Lowe, D.G. (2004). IJCV 60(2).  https://doi.org/10.1023/B:VISI.0000029664.99615.94
 # 참고: Brown, M. & Lowe, D.G. (2002). BMVC 2002.  (서브픽셀 보정)
 import numpy as np
-from src.pano.filters import gradients
+from src.pano.filters import gradients, gaussian_blur
 from src.pano.sift_detect import (build_scale_space, dog,
                                    _find_extrema_with_info, _upsample2x)
 
@@ -28,56 +28,83 @@ def assign_orientations(
     """
     if len(xy) == 0:
         return np.zeros((0, 2), np.float64), np.zeros(0, np.float64)
-    sigmas = np.full(len(xy), sigma)
-    xy_out, ang_out, _ = _assign_oris_multi(img, xy, sigmas, multi_ori=False)
+    # 단일 이미지용 pseudo scale_space: oct 0, s=0 → scale_space[0][1] = blurred
+    blurred  = gaussian_blur(img.astype(np.float64), sigma)
+    ss       = [[None, blurred]]
+    sigmas   = np.full(len(xy), sigma)
+    oct_idxs = np.zeros(len(xy), int)
+    s_idxs   = np.zeros(len(xy), int)
+    xy_out, ang_out, _, _, _ = _assign_oris_multi(
+        ss, xy, sigmas, oct_idxs, s_idxs, multi_ori=False)
     return xy_out, ang_out
 
 
 def _assign_oris_multi(
-    img: np.ndarray,
+    scale_space: list,
     xy: np.ndarray,
     sigmas: np.ndarray,
+    oct_idxs: np.ndarray,
+    s_idxs: np.ndarray,
     multi_ori: bool = False,
     ori_gauss: bool = False,
     ori_parabola: bool = False,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     per-keypoint sigma를 사용한 방향 할당.
 
-    각 키포인트마다 sigma에 비례한 반경(3×1.5×sigma)으로 창을 잡고
+    각 키포인트마다 해당 옥타브의 Gaussian blurred 이미지(scale_space[oct][s+1])에서
+    gradient를 계산하고, sigma_oct에 비례한 반경(8×sigma_oct)으로 창을 잡아
     36-bin 히스토그램에서 주 방향을 결정한다.
 
     플래그:
       ori_gauss=False   (강의 버전): 단순 magnitude 히스토그램
-      ori_gauss=True    ⑤a Lowe 2004 §5: Gaussian 가중 (sigma=1.5×kp_sigma)
+      ori_gauss=True    ⑤a Lowe 2004 §5: Gaussian 가중 (sigma=1.5×sigma_oct)
       multi_ori=False   (강의 버전): argmax 하나
       multi_ori=True    ⑤b Lowe 2004 §5: 최대값의 80% 이상 모든 피크 → 복수 키포인트
       ori_parabola=False (강의 버전): bin 중심 각도
       ori_parabola=True  ⑤c Lowe 2004 §5: 파라볼라 보간으로 sub-bin 각도 추정
 
-    스케일 불변성: sigma가 클수록 더 넓은 창 → 같은 물리적 영역을 포함.
+    스케일 불변성: sigma_oct가 클수록 더 넓은 창 → 같은 물리적 영역을 포함.
+    그래디언트는 원본 이미지가 아닌 scale_space[oct][s+1] blurred 이미지에서 계산.
 
     Returns
     -------
-    xy_out    : (M, 2) float64
-    angles    : (M,)   float64 — 라디안
-    sigmas_out: (M,)   float64 — 대응 sigma
+    xy_out    : (M, 2) float64  — 원본 이미지 좌표 (변경 없음)
+    angles    : (M,)   float64  — 라디안
+    sigmas_out: (M,)   float64  — 대응 sigma (절대값)
+    oct_out   : (M,)   int      — 대응 옥타브 인덱스
+    s_out     : (M,)   int      — 대응 scale 인덱스
     """
-    gray = img.astype(np.float64)
-    H, W = gray.shape
-    mag_img, ang_img = _get_gradients(gray)
-
     n_bins = 36
     bin_w  = 2 * np.pi / n_bins
 
-    out_xy, out_ang, out_sig = [], [], []
+    # (oct_idx, s_idx) → (mag_img, ang_img) gradient 캐시 — 옥타브당 최대 n_scales번만 계산
+    grad_cache: dict = {}
+
+    out_xy, out_ang, out_sig, out_oct, out_s = [], [], [], [], []
 
     for i in range(len(xy)):
-        s = float(sigmas[i])
-        weight_sigma = 1.5 * s
-        radius = max(int(round(3.0 * weight_sigma)), 1)
-        cx, cy = xy[i, 0], xy[i, 1]
-        ci, ri = int(round(cx)), int(round(cy))
+        sigma_abs = float(sigmas[i])
+        oct_idx   = int(oct_idxs[i])
+        s_idx     = int(s_idxs[i])
+        oct_scale = 2.0 ** oct_idx
+
+        # 옥타브 좌표계로 변환 (gradient 이미지 해상도 기준)
+        sigma_oct = sigma_abs / oct_scale
+        cx_oct    = xy[i, 0] / oct_scale
+        cy_oct    = xy[i, 1] / oct_scale
+
+        # 해당 scale의 Gaussian blurred 이미지에서 gradient
+        key = (oct_idx, s_idx)
+        if key not in grad_cache:
+            grad_cache[key] = _get_gradients(scale_space[oct_idx][s_idx + 1])
+        mag_img, ang_img = grad_cache[key]
+        H, W = mag_img.shape
+
+        # 반경: 8 × sigma_oct (옥타브 픽셀 단위) — descriptor 창 크기와 일치
+        weight_sigma = 1.5 * sigma_oct
+        radius = max(int(round(8.0 * sigma_oct)), 1)
+        ci, ri = int(round(cx_oct)), int(round(cy_oct))
 
         r0 = max(ri - radius, 0);  r1 = min(ri + radius + 1, H)
         c0 = max(ci - radius, 0);  c1 = min(ci + radius + 1, W)
@@ -130,22 +157,30 @@ def _assign_oris_multi(
                 peak_ang = (b + 0.5) * bin_w - np.pi
             out_xy.append(xy[i])
             out_ang.append(peak_ang)
-            out_sig.append(s)
+            out_sig.append(sigma_abs)
+            out_oct.append(oct_idx)
+            out_s.append(s_idx)
 
     if not out_xy:
         return (np.zeros((0, 2), np.float64),
                 np.zeros(0, np.float64),
-                np.zeros(0, np.float64))
+                np.zeros(0, np.float64),
+                np.zeros(0, int),
+                np.zeros(0, int))
     return (np.array(out_xy, np.float64),
             np.array(out_ang, np.float64),
-            np.array(out_sig, np.float64))
+            np.array(out_sig, np.float64),
+            np.array(out_oct, int),
+            np.array(out_s, int))
 
 
 def _describe_multi(
-    img: np.ndarray,
+    scale_space: list,
     xy: np.ndarray,
     angles: np.ndarray,
     sigmas: np.ndarray,
+    oct_idxs: np.ndarray,
+    s_idxs: np.ndarray,
     rotate_grid: bool = False,
     trilinear: bool = False,
     clip_desc: bool = False,
@@ -154,7 +189,8 @@ def _describe_multi(
     """
     per-keypoint sigma를 사용한 128-dim SIFT 기술자.
 
-    스케일 불변성: sample_step = sigma (sigma에 비례한 창 크기)
+    스케일 불변성: 옥타브 이미지에서 sigma_oct 간격으로 샘플링 (스케일 무관 창 크기).
+    그래디언트는 원본이 아닌 scale_space[oct][s+1] blurred 이미지에서 계산.
 
     플래그:
       rotate_grid=False (강의 버전): 샘플 격자 축정렬 (cos=1, sin=0)
@@ -168,10 +204,6 @@ def _describe_multi(
     -------
     desc : (N, 128) float32
     """
-    gray = img.astype(np.float64)
-    H, W  = gray.shape
-    mag_img, ang_img = _get_gradients(gray)
-
     n_cell   = 4   # 4×4 셀
     n_bins_d = 8   # 8-bin 방향 히스토그램
     bin_w_d  = 2 * np.pi / n_bins_d
@@ -190,16 +222,34 @@ def _describe_multi(
     if trilinear:
         sigma_g  = patch_size / 2.0
         gauss_w0 = np.exp(-(SR ** 2 + SC ** 2) / (2 * sigma_g ** 2))
-        # 쌍선형 보간을 위해 sin/cos 사전 계산 (wrap-around 없는 각도 보간용)
-        cos_ang_img = np.cos(ang_img)
-        sin_ang_img = np.sin(ang_img)
+
+    # gradient 캐시: (oct_idx, s_idx) → (mag_img, ang_img, cos_img, sin_img)
+    grad_cache: dict = {}
 
     desc = np.zeros((len(xy), 128), np.float64)
 
     for i in range(len(xy)):
-        s   = float(sigmas[i])
+        sigma_abs = float(sigmas[i])
+        oct_idx   = int(oct_idxs[i])
+        s_idx     = int(s_idxs[i])
+        oct_scale = 2.0 ** oct_idx
+
+        # 옥타브 좌표계로 변환
+        sigma_oct = sigma_abs / oct_scale
+        cx_oct    = float(xy[i, 0]) / oct_scale
+        cy_oct    = float(xy[i, 1]) / oct_scale
         ang = float(angles[i])
-        cx, cy = float(xy[i, 0]), float(xy[i, 1])
+
+        key = (oct_idx, s_idx)
+        if key not in grad_cache:
+            grad_img = scale_space[oct_idx][s_idx + 1]
+            mag_i, ang_i = _get_gradients(grad_img)
+            if trilinear:
+                grad_cache[key] = (mag_i, ang_i, np.cos(ang_i), np.sin(ang_i))
+            else:
+                grad_cache[key] = (mag_i, ang_i, None, None)
+        mag_img, ang_img, cos_ang_img, sin_ang_img = grad_cache[key]
+        H, W = mag_img.shape
 
         # ① 회전 플래그: False → 축정렬 격자, True → 주방향 기준 회전 격자
         if rotate_grid:
@@ -209,9 +259,9 @@ def _describe_multi(
             # 강의 버전: 격자 회전 없음 (축정렬)
             cos_a, sin_a = 1.0, 0.0
 
-        # 각 샘플의 이미지 좌표 (sigma로 간격 스케일링 — 스케일 불변성)
-        x_samp = cx + s * (cos_a * SC - sin_a * SR)   # (16,16)
-        y_samp = cy + s * (sin_a * SC + cos_a * SR)
+        # 각 샘플의 옥타브 좌표 (sigma_oct으로 간격 스케일링 — 스케일 불변성)
+        x_samp = cx_oct + sigma_oct * (cos_a * SC - sin_a * SR)   # (16,16)
+        y_samp = cy_oct + sigma_oct * (sin_a * SC + cos_a * SR)
 
         valid = ((x_samp >= 0) & (x_samp < W - 1) &
                  (y_samp >= 0) & (y_samp < H - 1))
@@ -284,8 +334,12 @@ def describe(
     """
     if len(xy) == 0:
         return np.zeros((0, 128), np.float32)
-    sigmas = np.full(len(xy), 1.5)
-    return _describe_multi(img, xy, angles, sigmas, patch_size=patch_size)
+    blurred  = gaussian_blur(img.astype(np.float64), 1.5)
+    ss       = [[None, blurred]]
+    sigmas   = np.full(len(xy), 1.5)
+    oct_idxs = np.zeros(len(xy), int)
+    s_idxs   = np.zeros(len(xy), int)
+    return _describe_multi(ss, xy, angles, sigmas, oct_idxs, s_idxs, patch_size=patch_size)
 
 
 def harris_sift(
@@ -318,14 +372,21 @@ def harris_sift(
     if len(xy_h) == 0:
         return np.zeros((0, 2), np.float64), np.zeros((0, 128), np.float32)
 
-    sigmas = np.full(len(xy_h), desc_sigma)
-    xy_ori, angles_ori, sigmas_ori = _assign_oris_multi(
-        img, xy_h, sigmas, multi_ori=multi_ori, ori_gauss=ori_gauss, ori_parabola=ori_parabola)
+    # Harris는 스케일 개념 없음 → desc_sigma 고정, pseudo scale_space 생성
+    blurred   = gaussian_blur(img.astype(np.float64), desc_sigma)
+    harris_ss = [[None, blurred]]   # scale_space[0][1] = blurred
+    sigmas    = np.full(len(xy_h), desc_sigma)
+    oct_idxs  = np.zeros(len(xy_h), int)
+    s_idxs    = np.zeros(len(xy_h), int)
+
+    xy_ori, angles_ori, sigmas_ori, oct_ori, s_ori = _assign_oris_multi(
+        harris_ss, xy_h, sigmas, oct_idxs, s_idxs,
+        multi_ori=multi_ori, ori_gauss=ori_gauss, ori_parabola=ori_parabola)
 
     if len(xy_ori) == 0:
         return np.zeros((0, 2), np.float64), np.zeros((0, 128), np.float32)
 
-    desc = _describe_multi(img, xy_ori, angles_ori, sigmas_ori,
+    desc = _describe_multi(harris_ss, xy_ori, angles_ori, sigmas_ori, oct_ori, s_ori,
                            rotate_grid=rotate_grid, trilinear=trilinear,
                            clip_desc=clip_desc)
     return xy_ori, desc
@@ -365,33 +426,34 @@ def sift(
     if upsample:
         # ⑦ Lowe 2004 §3.3: 2× 업샘플 공간에서 검출 → 더 작은 특징 포착
         gray_proc = _upsample2x(gray)
-        coord_div  = 2.0   # 검출 후 원본 좌표로 변환
+        coord_div  = 2.0
     else:
         gray_proc = gray
         coord_div  = 1.0
 
     ss   = build_scale_space(gray_proc, n_octaves, n_scales, sigma0)
     dogs = dog(ss)
-    xy_det, sigmas = _find_extrema_with_info(
+    xy_det, sigmas, oct_idxs, s_idxs = _find_extrema_with_info(
         dogs, subpixel=subpixel, contrast_kps=contrast_kps, edge_kps=edge_kps)
-
-    if upsample and len(xy_det) > 0:
-        # 업샘플 공간 좌표·sigma → 원본 공간으로 변환
-        xy_det = xy_det / coord_div
-        sigmas = sigmas / coord_div
 
     if len(xy_det) == 0:
         return np.zeros((0, 2), np.float64), np.zeros((0, 128), np.float32)
 
-    # 방향 할당 (원본 gray 사용)
-    xy_ori, angles_ori, sigmas_ori = _assign_oris_multi(
-        gray, xy_det, sigmas, multi_ori=multi_ori, ori_gauss=ori_gauss, ori_parabola=ori_parabola)
+    # 방향 할당 (scale_space의 Gaussian blurred 이미지에서 gradient 계산)
+    xy_ori, angles_ori, sigmas_ori, oct_ori, s_ori = _assign_oris_multi(
+        ss, xy_det, sigmas, oct_idxs, s_idxs,
+        multi_ori=multi_ori, ori_gauss=ori_gauss, ori_parabola=ori_parabola)
 
     if len(xy_ori) == 0:
         return np.zeros((0, 2), np.float64), np.zeros((0, 128), np.float32)
 
-    # 기술자 계산 (원본 gray 사용)
-    desc = _describe_multi(gray, xy_ori, angles_ori, sigmas_ori,
+    # 기술자 계산 (scale_space의 Gaussian blurred 이미지에서 gradient 계산)
+    desc = _describe_multi(ss, xy_ori, angles_ori, sigmas_ori, oct_ori, s_ori,
                            rotate_grid=rotate_grid, trilinear=trilinear,
                            clip_desc=clip_desc)
+
+    if upsample and len(xy_ori) > 0:
+        # 업샘플 공간 좌표 → 원본 공간으로 변환
+        xy_ori = xy_ori / coord_div
+
     return xy_ori, desc

@@ -49,14 +49,14 @@ def _pipeline(gray, subpixel=False, edge_kps=True):
     g = gray.astype(np.float64)
     ss = build_scale_space(g, N_OCT, N_SC, SIG0)
     dgs = dog(ss)
-    xy_det, sigs_det = _find_extrema_with_info(dgs, subpixel=subpixel,
-                                                contrast_kps=True, edge_kps=edge_kps)
+    xy_det, sigs_det, oct_idxs, s_idxs = _find_extrema_with_info(dgs, subpixel=subpixel,
+                                                                   contrast_kps=True, edge_kps=edge_kps)
     if len(xy_det) == 0:
         return (np.zeros((0,2),np.float64), np.zeros((0,128),np.float32),
                 np.zeros(0,np.float64), np.zeros(0,np.float64))
-    xy_ori, ang_ori, sig_ori = _assign_oris_multi(g, xy_det, sigs_det,
-                                                   multi_ori=False, ori_gauss=False)
-    desc = _describe_multi(g, xy_ori, ang_ori, sig_ori,
+    xy_ori, ang_ori, sig_ori, oct_ori, s_ori = _assign_oris_multi(
+        ss, xy_det, sigs_det, oct_idxs, s_idxs, multi_ori=False, ori_gauss=False)
+    desc = _describe_multi(ss, xy_ori, ang_ori, sig_ori, oct_ori, s_ori,
                            rotate_grid=True, trilinear=False, clip_desc=False)
     return xy_ori, desc, ang_ori, sig_ori
 
@@ -109,32 +109,69 @@ def _lookup_hess(xy_target, xy_qual, hess_r, tol=1.5):
     return out
 
 
-def _ambiguous_ratio(gray, xy_det, sig_det):
+def _detect_pipeline(gray, subpixel=False, edge_kps=True):
+    """[2] 진단 전용: scale_space + 검출 단계 키포인트만 반환 (방향 할당 없음)."""
     g = gray.astype(np.float64)
-    H, W = g.shape
-    _, _, mag_img, ang_img = grad_fn(g)
-    n_bins = 36; bin_w = 2*np.pi/n_bins
+    ss = build_scale_space(g, N_OCT, N_SC, SIG0)
+    dgs = dog(ss)
+    xy_det, sigs_det, oct_idxs, s_idxs = _find_extrema_with_info(
+        dgs, subpixel=subpixel, contrast_kps=True, edge_kps=edge_kps)
+    return ss, xy_det, sigs_det, oct_idxs, s_idxs
+
+
+def _ambiguous_ratio(scale_space, xy_det, sig_det, oct_idxs, s_idxs, ori_gauss=False):
+    """방향 히스토그램 2번째 봉우리 ≥ 80% 최고점 비율.
+    _assign_oris_multi와 동일 조건: scale_space[oct][s+1] 이미지, octave 좌표 반경."""
+    n_bins = 36
+    bin_w  = 2 * np.pi / n_bins
+    grad_cache = {}
     ambig = total = 0
     for i in range(len(xy_det)):
-        s = float(sig_det[i]); ws = 1.5*s
-        r = max(int(round(3.0*ws)), 1)
-        cx, cy = xy_det[i,0], xy_det[i,1]
-        ci, ri = int(round(cx)), int(round(cy))
-        r0 = max(ri-r,0); r1 = min(ri+r+1,H)
-        c0 = max(ci-r,0); c1 = min(ci+r+1,W)
+        oct_idx   = int(oct_idxs[i])
+        s_idx     = int(s_idxs[i])
+        sigma_abs = float(sig_det[i])
+        oct_scale = 2.0 ** oct_idx
+        sigma_oct = sigma_abs / oct_scale
+        r = max(int(round(8.0 * sigma_oct)), 1)
+
+        key = (oct_idx, s_idx)
+        if key not in grad_cache:
+            img = scale_space[oct_idx][s_idx + 1]
+            _, _, mag_img, ang_img = grad_fn(img.astype(np.float64))
+            grad_cache[key] = (mag_img, ang_img)
+        mag_img, ang_img = grad_cache[key]
+        Ho, Wo = mag_img.shape
+
+        cx_oct = xy_det[i, 0] / oct_scale
+        cy_oct = xy_det[i, 1] / oct_scale
+        ci_oct = int(round(cx_oct))
+        ri_oct = int(round(cy_oct))
+        r0 = max(ri_oct - r, 0); r1 = min(ri_oct + r + 1, Ho)
+        c0 = max(ci_oct - r, 0); c1 = min(ci_oct + r + 1, Wo)
         if r1 <= r0 or c1 <= c0:
             continue
-        a = ang_img[r0:r1,c0:c1] % (2*np.pi)
+
+        mags = mag_img[r0:r1, c0:c1]
+        angs = ang_img[r0:r1, c0:c1] % (2 * np.pi)
+
+        if ori_gauss:
+            sigma_w = 1.5 * sigma_oct
+            rows = np.arange(r0, r1) - ri_oct
+            cols = np.arange(c0, c1) - ci_oct
+            RR, CC = np.meshgrid(rows, cols, indexing='ij')
+            mags = mags * np.exp(-(RR**2 + CC**2) / (2 * sigma_w**2))
+
         hist = np.zeros(n_bins)
-        np.add.at(hist, (a/bin_w).astype(int) % n_bins, mag_img[r0:r1,c0:c1])
+        np.add.at(hist, (angs / bin_w).astype(int) % n_bins, mags)
         pk = hist.max()
         if pk == 0:
             continue
         total += 1
-        h2 = hist.copy(); h2[np.argmax(h2)] = 0
-        if h2.max() >= 0.8*pk:
+        h2 = hist.copy()
+        h2[np.argmax(h2)] = 0
+        if h2.max() >= 0.8 * pk:
             ambig += 1
-    return ambig/max(total,1), total, ambig
+    return ambig / max(total, 1), total, ambig
 
 
 def _find_reproj_pairs(xy_a, sig_a, xy_b, sig_b, T, pos_tol=2.0, scale_tol=0.5):
@@ -229,8 +266,10 @@ with open(csv_path, 'w', newline='', encoding='utf-8') as f:
 
 # ── [2] ambiguous orientation ─────────────────────────────────────────────────
 print("\n[2] 방향 애매함 계산 중...")
-ab1, tb1, nb1 = _ambiguous_ratio(gray0, xy0_1, sig0_1)
-ab2, tb2, nb2 = _ambiguous_ratio(gray0, xy0_2, sig0_2)
+ss_d1, xy_det_1, sigs_d1, oct_d1, s_d1 = _detect_pipeline(gray0, subpixel=False, edge_kps=True)
+ss_d2, xy_det_2, sigs_d2, oct_d2, s_d2 = _detect_pipeline(gray0, subpixel=True,  edge_kps=True)
+ab1, tb1, nb1 = _ambiguous_ratio(ss_d1, xy_det_1, sigs_d1, oct_d1, s_d1)
+ab2, tb2, nb2 = _ambiguous_ratio(ss_d2, xy_det_2, sigs_d2, oct_d2, s_d2)
 lines += ["", SEP2,
           "[2] 방향 애매한 kp 비율 (2번째 봉우리 >= 80%)",
           f"  step1 : 전체 kp={tb1}  애매={nb1}  비율={ab1:.1%}",

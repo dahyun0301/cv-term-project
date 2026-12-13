@@ -1,5 +1,8 @@
-# sift_detect.py — 스케일 공간, DoG, 극값 탐색
+# sift_detect.py — 스케일 공간, DoG, 극값 탐색 (NumPy only)
+# 참고: Lowe, D.G. (2004). Distinctive image features from scale-invariant keypoints.
+#       IJCV 60(2), 91-110.  https://doi.org/10.1023/B:VISI.0000029664.99615.94
 import numpy as np
+from src.pano.filters import gaussian_blur, downsample_half
 
 
 def build_scale_space(
@@ -8,13 +11,185 @@ def build_scale_space(
     n_scales: int = 5,
     sigma0: float = 1.6,
 ) -> list[list[np.ndarray]]:
-    """각 옥타브별 가우시안 블러 이미지 리스트 반환."""
-    raise NotImplementedError
+    """
+    가우시안 스케일 공간 구성.
+
+    구조: n_octaves개 옥타브, 각 옥타브마다 (n_scales+3)개 블러 이미지
+    - s+3개가 필요한 이유: s+2개 DoG → 경계 1개씩 제거 → 내부 s개 탐색
+    - 증분 블러: sigma_total[i] = sigma0 * 2^(i/s)
+      각 단계에서 추가 sigma_inc = sqrt(total[i]^2 - total[i-1]^2)
+      → 이전 단계 이미지를 재활용해 중복 연산 없이 목표 sigma에 도달
+    - 옥타브 전환: Gaussian[n_scales] (sigma=2*sigma0)를 절반 크기로 줄여
+      다음 옥타브 첫 이미지로 사용. 해상도 절반 = sigma 두 배 = 같은 물리적 크기
+
+    Returns
+    -------
+    scale_space : list of octaves, each = list of (n_scales+3) float64 arrays
+    """
+    cur = gaussian_blur(img.astype(np.float64), sigma0)
+    scale_space = []
+    for _ in range(n_octaves):
+        octave_imgs = [cur]
+        sigma_prev = sigma0
+        for i in range(1, n_scales + 3):
+            sigma_total = sigma0 * (2.0 ** (i / n_scales))
+            sigma_inc = np.sqrt(max(sigma_total ** 2 - sigma_prev ** 2, 1e-12))
+            cur = gaussian_blur(octave_imgs[-1], sigma_inc)
+            octave_imgs.append(cur)
+            sigma_prev = sigma_total
+        scale_space.append(octave_imgs)
+        # 다음 옥타브: index n_scales의 이미지를 절반으로 축소
+        cur = downsample_half(octave_imgs[n_scales])
+    return scale_space
 
 
 def dog(scale_space: list[list[np.ndarray]]) -> list[list[np.ndarray]]:
-    """인접 스케일 간 차이(DoG) 반환."""
-    raise NotImplementedError
+    """
+    DoG (Difference of Gaussians) 계산.
+
+    DoG ≈ scale-normalized Laplacian of Gaussian (LoG의 근사):
+      G(x, k*sigma) - G(x, sigma) ≈ (k-1)*sigma^2 * ∇^2 G
+    옥타브당 (n_scales+3)-1 = (n_scales+2)개 DoG 생성.
+
+    Returns
+    -------
+    dogs : list of octaves, each = list of (n_scales+2) DoG arrays
+    """
+    return [
+        [oct_imgs[i + 1] - oct_imgs[i] for i in range(len(oct_imgs) - 1)]
+        for oct_imgs in scale_space
+    ]
+
+
+def _subpixel_refine(dogs_oct, s, r, c, max_iter=5):
+    """
+    Taylor 1차 전개로 서브픽셀 보정 (Lowe 2004 식 3).
+
+    offset = -H^{-1} @ g 로 연속 공간의 극값 위치를 추정.
+    offset이 0.5를 초과하는 차원이 있으면 위치 갱신 후 재반복.
+
+    Returns (s, r, c, offset, D_hat) or None (범위 초과/수렴 실패)
+    """
+    n_dog = len(dogs_oct)
+    H, W = dogs_oct[0].shape
+
+    for _ in range(max_iter):
+        if not (1 <= s < n_dog - 1 and 1 <= r < H - 1 and 1 <= c < W - 1):
+            return None
+
+        D, Dp, Dm = dogs_oct[s], dogs_oct[s + 1], dogs_oct[s - 1]
+
+        # 3D 그래디언트 (중앙 차분)
+        g = np.array([
+            (D[r, c + 1]    - D[r, c - 1])    * 0.5,   # gx
+            (D[r + 1, c]    - D[r - 1, c])    * 0.5,   # gy
+            (Dp[r, c]       - Dm[r, c])       * 0.5,   # gs
+        ])
+
+        # 3D 헤시안 (중앙 차분)
+        Dxx = D[r, c + 1] + D[r, c - 1] - 2 * D[r, c]
+        Dyy = D[r + 1, c] + D[r - 1, c] - 2 * D[r, c]
+        Dss = Dp[r, c]    + Dm[r, c]    - 2 * D[r, c]
+        Dxy = (D[r+1,c+1] - D[r+1,c-1] - D[r-1,c+1] + D[r-1,c-1]) * 0.25
+        Dxs = (Dp[r,c+1]  - Dp[r,c-1]  - Dm[r,c+1]  + Dm[r,c-1])  * 0.25
+        Dys = (Dp[r+1,c]  - Dp[r-1,c]  - Dm[r+1,c]  + Dm[r-1,c])  * 0.25
+        H3 = np.array([[Dxx, Dxy, Dxs],
+                        [Dxy, Dyy, Dys],
+                        [Dxs, Dys, Dss]])
+
+        if abs(np.linalg.det(H3)) < 1e-12:
+            return None
+
+        offset = -np.linalg.solve(H3, g)   # (dx, dy, ds)
+        D_hat  = D[r, c] + 0.5 * g @ offset
+
+        if np.all(np.abs(offset) < 0.5):
+            return s, r, c, offset, D_hat
+
+        c += int(round(offset[0]))
+        r += int(round(offset[1]))
+        s += int(round(offset[2]))
+
+    return None
+
+
+def _find_extrema_with_info(
+    dogs: list[list[np.ndarray]],
+    contrast_thresh: float = 0.03,
+    edge_thresh: float = 10.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    DoG 3D 극값 탐색. xy와 각 키포인트의 절대 sigma를 함께 반환.
+
+    극값 판별을 벡터화:
+    - 각 스케일 s에서 Dm/D/Dp 세 레이어의 3×3 슬라이스 25개와 비교
+    - 불필요한 중간 큐브 없이 슬라이스 오프셋으로 직접 비교 → 속도 향상
+
+    Returns
+    -------
+    xy     : (N, 2) float64 — 원본 이미지 좌표 (x=col, y=row)
+    sigmas : (N,)  float64 — 키포인트별 절대 sigma 값
+    """
+    edge_ratio = (edge_thresh + 1.0) ** 2 / edge_thresh
+    n_scales   = len(dogs[0]) - 2   # dogs = n_scales+2 per octave
+
+    all_xy, all_sigma = [], []
+
+    for oct_idx, dogs_oct in enumerate(dogs):
+        scale = 2 ** oct_idx
+        H, W  = dogs_oct[0].shape
+
+        for s in range(1, len(dogs_oct) - 1):
+            D, Dp, Dm = dogs_oct[s], dogs_oct[s + 1], dogs_oct[s - 1]
+            center = D[1:-1, 1:-1]   # (H-2, W-2)
+
+            # 벡터화: 25개 이웃 슬라이스와 center를 한꺼번에 비교
+            strict_max = np.ones(center.shape, dtype=bool)
+            strict_min = np.ones(center.shape, dtype=bool)
+            for layer in (Dm, D, Dp):
+                for dr in range(3):
+                    for dc in range(3):
+                        if layer is D and dr == 1 and dc == 1:
+                            continue  # center 자신 건너뜀
+                        nb = layer[dr:dr + H - 2, dc:dc + W - 2]
+                        strict_max &= (center > nb)
+                        strict_min &= (center < nb)
+
+            candidates = np.argwhere(strict_max | strict_min)
+
+            for rc in candidates:
+                r0, c0 = int(rc[0]) + 1, int(rc[1]) + 1
+
+                result = _subpixel_refine(dogs_oct, s, r0, c0)
+                if result is None:
+                    continue
+                sr, rr, cr, offset, D_hat = result
+
+                # 대비 필터
+                if abs(D_hat) < contrast_thresh:
+                    continue
+
+                # 엣지 필터 (Lowe 2004 식 10)
+                D2  = dogs_oct[sr]
+                Dxx = D2[rr, cr + 1] + D2[rr, cr - 1] - 2 * D2[rr, cr]
+                Dyy = D2[rr + 1, cr] + D2[rr - 1, cr] - 2 * D2[rr, cr]
+                Dxy = (D2[rr+1,cr+1] - D2[rr+1,cr-1] -
+                       D2[rr-1,cr+1] + D2[rr-1,cr-1]) * 0.25
+                tr2  = (Dxx + Dyy) ** 2
+                det2 = Dxx * Dyy - Dxy * Dxy
+                if det2 <= 0 or tr2 / det2 >= edge_ratio:
+                    continue
+
+                x_orig    = (cr + offset[0]) * scale
+                y_orig    = (rr + offset[1]) * scale
+                sigma_abs = 1.6 * (2.0 ** (sr / n_scales)) * scale
+
+                all_xy.append([x_orig, y_orig])
+                all_sigma.append(sigma_abs)
+
+    if not all_xy:
+        return np.zeros((0, 2), np.float64), np.zeros(0, np.float64)
+    return np.array(all_xy, np.float64), np.array(all_sigma, np.float64)
 
 
 def find_extrema(
@@ -29,4 +204,5 @@ def find_extrema(
     -------
     xy : (N, 2) float64  — (x, y) = (col, row) 순서
     """
-    raise NotImplementedError
+    xy, _ = _find_extrema_with_info(dogs, contrast_thresh, edge_thresh)
+    return xy

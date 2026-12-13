@@ -50,3 +50,35 @@
 **kept / changed / why**: *(학생 작성)*
 
 **errors found**: *(학생 작성)*
+
+---
+
+## 2026-12-13 — Harris, SIFT, match NumPy 구현 + E1a/E1b 평가
+
+**요청**: `harris.py`, `sift_detect.py`, `sift_desc.py`, `match.py` NumPy 구현. `tests/eval_e1.py`로 test_pairs E1a/E1b 평가. `results/debug/` 시각화.
+
+**생성·수정된 파일**:
+- `src/pano/harris.py` — 구조 텐서 → R = det - k·trace² → NMS (sliding_window_view)
+- `src/pano/sift_detect.py` — 가우시안 스케일 공간, DoG, 3D 극값 + 서브픽셀 보정 + 대비/엣지 필터
+- `src/pano/sift_desc.py` — 36-bin 방향 할당, 128-dim 기술자 (per-kp sigma, 스케일·회전 불변)
+- `src/pano/match.py` — 브루트포스 L2 + ratio test
+- `tests/eval_e1.py` — E1a/E1b 평가 스크립트 (우리 구현 vs OpenCV SIFT)
+- `results/debug/harris_frame0.jpg`, `sift_frame0.jpg`, `matches_01.jpg`
+
+**E1a/E1b 평가 결과** (set1_take4/frame_000.jpg, 1280x720):
+
+| 실험 | 구현 | 매칭 수 | 정답 수 | precision |
+|------|------|---------|---------|-----------|
+| E1a downscale x2 | Our SIFT | 380 | 311 | **81.8%** |
+| E1a downscale x2 | OpenCV SIFT (참고) | 708 | 670 | 94.6% |
+| E1b rotate 30deg | Our SIFT | 1448 | 1383 | **95.5%** |
+| E1b rotate 30deg | OpenCV SIFT (참고) | 1878 | 1833 | 97.6% |
+
+**디버그 중 발견·수정한 버그**:
+1. 디스크립터 샘플링 sign 오류: cos(-ang) -> cos(+ang) 로 수정 후 E1b 0% -> 95.5%
+2. 스케일 불변성: 샘플링 간격을 고정 1px에서 sigma 비례로 변경 후 E1a 4% -> 81.8%
+3. sift()에서 mean sigma 대신 per-keypoint sigma 추적 도입
+
+**kept / changed / why**: *(학생 작성)*
+
+**errors found**: *(학생 작성)*

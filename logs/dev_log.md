@@ -318,9 +318,24 @@ Harris: `harris_sigma=1.0, k=0.05, thresh=1e-6, nms=5, desc_sigma=1.5` / `ratio=
 | 3×   | SIFT   | 1515 |  221 |  82 |  19 | 23.2% |
 | 3×   | Harris | 3181 |  342 | 125 |   1 |  0.8% |
 
+### E1a 해석
+- 이웃 프레임: 예측대로 두 detector가 비슷했다. 정답 수는 Harris가 조금 많고(0-1: 29 vs 21, 1-2: 53 vs 37), precision은 SIFT가 높거나 비슷했다(0-1: 30.0% vs 18.8%). Harris가 key point를 약 2배 찾기 때문에 정답도 오답도 많다. 크기 변화가 없는 조건에서는 scale invariance의 이점이 없다.
+- downscale: 예측대로 Harris는 급격히(33 → 8 → 1, 97% 감소) 줄었고, SIFT는 그보다 완만히(117 → 67 → 19, 84% 감소) 줄었다. 모든 배율에서 SIFT의 정답 수가 Harris의 3.5배 이상이다. Harris는 고정 scale이라 크기가 바뀌면 같은 점을 다시 찾지 못한다.
+- 예측과 다른 점: Harris가 1.5×에서도 SIFT의 1/3 이하로, 작은 크기 변화에도 약했다.
+- SIFT도 1.5×(56.2%) < 2×(76.1%) 역전과 3× 23.2%의 낮은 precision을 보였다. baseline descriptor의 한계로, E1b에서 다룬다.
+- 이웃 프레임은 tol 8px에서도 precision이 최대 56%라, 정답지 오차보다 실제 오매칭이 많다. 시점 변화, 반복 패턴, 반사 표면이 원인으로 보인다.
+
 ---
 
 ## 2026-12-13 E1b 2단계 예측: subpixel (실행 전)
 추가 기능: DoG의 26-neighbor extremum 주변을 x, y, σ에 대한 2차 Taylor expansion으로 근사해 sub-pixel 위치와 sub-scale을 추정 (Brown & Lowe 2002, Lowe 2004 §4, 슬라이드 밖)
 근거: step1 이후에도 1.5× downscale precision(91.9%)이 2×(96.2%)보다 낮은 역전이 남았다. scale 비율이 기댓값 ±10%를 벗어난 key point 쌍이 1.5×에서 46.5%, 3×에서 51.3%로, 2×(35.0%)보다 많다. 2×는 octave 하나와 정확히 맞지만 1.5×와 3×는 scale level 사이에 걸려 key point scale이 이웃 level로 어긋나고, 그만큼 descriptor window 크기가 달라진다.
 예측: scale이 level 사이 값으로 보정되므로 1.5×와 3×에서 scale 비율이 기댓값 ±10% 안에 드는 비율이 늘고, 두 조건의 precision과 정답 수가 오를 것이다. 1.5× < 2× 역전은 해소될 것이다. 2×는 이미 octave와 맞아서 변화가 작을 것이다. 위치도 sub-pixel로 보정되어 2px 기준을 통과하는 정답이 조금 늘 것이다. rotation pair는 scale 변화가 없어 변화가 작을 것이다.
+
+---
+
+## 2026-12-13 E1b 3단계 예측: ori_gauss (실행 전)
+추가 기능: dominant orientation을 구하는 36-bin histogram에 Gaussian weighting (σ = 1.5 × key point scale) 적용 (Lowe 2004 §5, 슬라이드 밖)
+근거: step2 이후에도 key point의 52.8%가 ambiguous orientation(second peak ≥ 80%)이고, subpixel 추가 전후로 거의 변하지 않았다. window 가장자리의 gradient는 downscale이나 rotation으로 window에 들어오는 내용이 달라지기 쉬운데, 지금은 중심과 같은 비중으로 histogram에 더해진다.
+참고: baseline 검증 중 이 기능이 의도치 않게 켜져 있던 것을 발견해 제거했고, 그때(edge 제거·subpixel 전 상태) ambiguous orientation이 36%→51%로 늘고 1.5× precision이 83%→56%로 떨어지는 것을 관찰했다.
+예측: 중심 가까운 gradient에 가중치가 실려 dominant orientation이 안정되므로 ambiguous orientation 비율이 크게 줄고(50%대 → 30%대), rotation pair의 ±10° 안 비율이 오를 것이다. precision은 이미 93~100%라 변화가 작고, 효과는 주로 정답 수 증가로 나타날 것이다. 특히 orientation 의존이 큰 15°·30° rotation과 1.5× downscale에서 정답 수가 늘 것이다. 15°의 median error 5°는 10° 양자화 때문이라 그대로일 것이다.

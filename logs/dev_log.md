@@ -339,3 +339,17 @@ Harris: `harris_sigma=1.0, k=0.05, thresh=1e-6, nms=5, desc_sigma=1.5` / `ratio=
 근거: step2 이후에도 key point의 52.8%가 ambiguous orientation(second peak ≥ 80%)이고, subpixel 추가 전후로 거의 변하지 않았다. window 가장자리의 gradient는 downscale이나 rotation으로 window에 들어오는 내용이 달라지기 쉬운데, 지금은 중심과 같은 비중으로 histogram에 더해진다.
 참고: baseline 검증 중 이 기능이 의도치 않게 켜져 있던 것을 발견해 제거했고, 그때(edge 제거·subpixel 전 상태) ambiguous orientation이 36%→51%로 늘고 1.5× precision이 83%→56%로 떨어지는 것을 관찰했다.
 예측: 중심 가까운 gradient에 가중치가 실려 dominant orientation이 안정되므로 ambiguous orientation 비율이 크게 줄고(50%대 → 30%대), rotation pair의 ±10° 안 비율이 오를 것이다. precision은 이미 93~100%라 변화가 작고, 효과는 주로 정답 수 증가로 나타날 것이다. 특히 orientation 의존이 큰 15°·30° rotation과 1.5× downscale에서 정답 수가 늘 것이다. 15°의 median error 5°는 10° 양자화 때문이라 그대로일 것이다.
+
+---
+
+## 2026-12-13 — 플래그 분리: multi_ori → multi_ori + ori_parabola
+
+**경위**: `multi_ori=True`에 복수 orientation 탐색(⑤b)과 파라볼라 보간(⑤c)이 한 플래그에 묶여 있어, 개선 사항을 하나씩 추가하려면 분리가 필요함.
+
+**변경**: `src/pano/sift_desc.py` `_assign_oris_multi`에서 파라볼라 보간 로직을 `ori_parabola` 플래그로 분리.
+- `multi_ori=True` → 80% 이상 모든 피크를 복수 키포인트로 추가 (⑤b)
+- `ori_parabola=True` → 파라볼라 보간으로 dominant orientation의 sub-bin 각도 추정 (⑤c)
+- 기존에 `multi_ori=True`를 쓰던 모든 실험 파일에 `ori_parabola=True`를 함께 추가해 동작 보전
+- `run.py` 단계별 목록에 `+⑤c ori_parabola` 단계 추가 (s3), 이후 단계 번호 한 칸씩 뒤로
+
+**효과**: 코드 동작 변경 없음. 이후 multi_ori와 ori_parabola를 각각 단독 실험 가능.

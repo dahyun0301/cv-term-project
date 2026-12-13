@@ -182,10 +182,10 @@ def run_e1a():
     # 최종 버전 플래그 (⑦ upsample 제외 — 속도 문제)
     sift_flags = dict(rotate_grid=True, subpixel=True, contrast_kps=True,
                       edge_kps=True, ori_gauss=True,
-                      trilinear=True, multi_ori=True, clip_desc=True)
+                      trilinear=True, multi_ori=True, ori_parabola=True, clip_desc=True)
     # harris_sift()는 탐색 단계 없이 기술자 플래그만 받음
     desc_flags = dict(rotate_grid=True, ori_gauss=True, trilinear=True,
-                      multi_ori=True, clip_desc=True)
+                      multi_ori=True, ori_parabola=True, clip_desc=True)
 
     gray0 = load_gray(FRAME0)
     gray1 = load_gray(FRAME1)
@@ -398,28 +398,32 @@ def run_e1b():
          "s1_ori_gauss"),
         ("+⑤b multi_ori",
          dict(rotate_grid=True,  contrast_kps=True,  ori_gauss=True,  subpixel=False,
-              edge_kps=False, trilinear=False,  multi_ori=True,  clip_desc=False, upsample=False),
+              edge_kps=False, trilinear=False,  multi_ori=True,  ori_parabola=False, clip_desc=False, upsample=False),
          "s2_multi_ori"),
+        ("+⑤c ori_parabola",
+         dict(rotate_grid=True,  contrast_kps=True,  ori_gauss=True,  subpixel=False,
+              edge_kps=False, trilinear=False,  multi_ori=True,  ori_parabola=True,  clip_desc=False, upsample=False),
+         "s3_ori_parabola"),
         ("+② subpixel",
          dict(rotate_grid=True,  contrast_kps=True,  ori_gauss=True,  subpixel=True,
-              edge_kps=False, trilinear=False,  multi_ori=True,  clip_desc=False, upsample=False),
-         "s3_subpixel"),
+              edge_kps=False, trilinear=False,  multi_ori=True,  ori_parabola=True,  clip_desc=False, upsample=False),
+         "s4_subpixel"),
         ("+③ edge_kps",
          dict(rotate_grid=True,  contrast_kps=True,  ori_gauss=True,  subpixel=True,
-              edge_kps=True,  trilinear=False,  multi_ori=True,  clip_desc=False, upsample=False),
-         "s4_edge_kps"),
+              edge_kps=True,  trilinear=False,  multi_ori=True,  ori_parabola=True,  clip_desc=False, upsample=False),
+         "s5_edge_kps"),
         ("+④ trilinear",
          dict(rotate_grid=True,  contrast_kps=True,  ori_gauss=True,  subpixel=True,
-              edge_kps=True,  trilinear=True,   multi_ori=True,  clip_desc=False, upsample=False),
-         "s5_trilinear"),
+              edge_kps=True,  trilinear=True,   multi_ori=True,  ori_parabola=True,  clip_desc=False, upsample=False),
+         "s6_trilinear"),
         ("+⑦ upsample",
          dict(rotate_grid=True,  contrast_kps=True,  ori_gauss=True,  subpixel=True,
-              edge_kps=True,  trilinear=True,   multi_ori=True,  clip_desc=False, upsample=True),
-         "s6_upsample"),
+              edge_kps=True,  trilinear=True,   multi_ori=True,  ori_parabola=True,  clip_desc=False, upsample=True),
+         "s7_upsample"),
         ("+⑥ clip_desc (최종)",
          dict(rotate_grid=True,  contrast_kps=True,  ori_gauss=True,  subpixel=True,
-              edge_kps=True,  trilinear=True,   multi_ori=True,  clip_desc=True,  upsample=True),
-         "s7_final"),
+              edge_kps=True,  trilinear=True,   multi_ori=True,  ori_parabola=True,  clip_desc=True,  upsample=True),
+         "s8_final"),
     ]
 
     # ── 단계별 실행 ───────────────────────────────────────────────────────────
@@ -444,7 +448,8 @@ def run_e1b():
     # ══════════════════════════════════════════════════════════════════════════
     ablation_defs = [
         ("최종 -⑤a ori_gauss",  {**final_flags, 'ori_gauss':  False}, "abl_ori_gauss"),
-        ("최종 -⑤b multi_ori",  {**final_flags, 'multi_ori':  False}, "abl_multi_ori"),
+        ("최종 -⑤b multi_ori",   {**final_flags, 'multi_ori':   False}, "abl_multi_ori"),
+        ("최종 -⑤c ori_parabola", {**final_flags, 'ori_parabola': False}, "abl_ori_parabola"),
         ("최종 -② subpixel",    {**final_flags, 'subpixel':   False}, "abl_subpixel"),
         ("최종 -③ edge_kps",    {**final_flags, 'edge_kps':   False}, "abl_edge_kps"),
         ("최종 -④ trilinear",   {**final_flags, 'trilinear':  False}, "abl_trilinear"),

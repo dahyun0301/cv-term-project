@@ -39,6 +39,7 @@ def _assign_oris_multi(
     sigmas: np.ndarray,
     multi_ori: bool = False,
     ori_gauss: bool = False,
+    ori_parabola: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     per-keypoint sigma를 사용한 방향 할당.
@@ -47,11 +48,12 @@ def _assign_oris_multi(
     36-bin 히스토그램에서 주 방향을 결정한다.
 
     플래그:
-      ori_gauss=False (강의 버전): 단순 magnitude 히스토그램
-      ori_gauss=True  ⑤a Lowe 2004 §5: Gaussian 가중 (sigma=1.5×kp_sigma)
-      multi_ori=False (강의 버전): argmax 하나, 그 bin 중심 각도
-      multi_ori=True  ⑤b Lowe 2004 §5: 최대값의 80% 이상 모든 피크 → 복수 키포인트,
-                       파라볼라 보간으로 bin 중심보다 정확한 각도 추정
+      ori_gauss=False   (강의 버전): 단순 magnitude 히스토그램
+      ori_gauss=True    ⑤a Lowe 2004 §5: Gaussian 가중 (sigma=1.5×kp_sigma)
+      multi_ori=False   (강의 버전): argmax 하나
+      multi_ori=True    ⑤b Lowe 2004 §5: 최대값의 80% 이상 모든 피크 → 복수 키포인트
+      ori_parabola=False (강의 버전): bin 중심 각도
+      ori_parabola=True  ⑤c Lowe 2004 §5: 파라볼라 보간으로 sub-bin 각도 추정
 
     스케일 불변성: sigma가 클수록 더 넓은 창 → 같은 물리적 영역을 포함.
 
@@ -107,25 +109,25 @@ def _assign_oris_multi(
             continue
 
         if multi_ori:
-            # ⑤ Lowe 2004 §5: 80% 이상 피크마다 복수 키포인트 생성
-            # 파라볼라 보간으로 bin 경계보다 정확한 각도 추정
-            for b in range(n_bins):
-                if hist[b] >= 0.8 * pk:
-                    prev = hist[(b - 1) % n_bins]
-                    curr = hist[b]
-                    nxt  = hist[(b + 1) % n_bins]
-                    denom = prev - 2 * curr + nxt
-                    # 파라볼라: 분모가 0이면 bin 중심 사용
-                    delta = 0.5 * (prev - nxt) / (denom + 1e-12) if abs(denom) > 1e-12 else 0.0
-                    delta = float(np.clip(delta, -0.5, 0.5))
-                    peak_ang = ((b + delta + 0.5) / n_bins) * 2 * np.pi - np.pi
-                    out_xy.append(xy[i])
-                    out_ang.append(peak_ang)
-                    out_sig.append(s)
+            # ⑤b Lowe 2004 §5: 80% 이상 모든 피크 → 복수 키포인트
+            peaks = [b for b in range(n_bins) if hist[b] >= 0.8 * pk]
         else:
-            # 강의 버전: argmax 하나, bin 중심 각도
-            b = int(np.argmax(hist))
-            peak_ang = (b + 0.5) * bin_w - np.pi
+            # 강의 버전: argmax 하나
+            peaks = [int(np.argmax(hist))]
+
+        for b in peaks:
+            if ori_parabola:
+                # ⑤c Lowe 2004 §5: 파라볼라 보간으로 sub-bin 각도 추정
+                prev  = hist[(b - 1) % n_bins]
+                curr  = hist[b]
+                nxt   = hist[(b + 1) % n_bins]
+                denom = prev - 2 * curr + nxt
+                delta = 0.5 * (prev - nxt) / (denom + 1e-12) if abs(denom) > 1e-12 else 0.0
+                delta = float(np.clip(delta, -0.5, 0.5))
+                peak_ang = ((b + delta + 0.5) / n_bins) * 2 * np.pi - np.pi
+            else:
+                # 강의 버전: bin 중심 각도
+                peak_ang = (b + 0.5) * bin_w - np.pi
             out_xy.append(xy[i])
             out_ang.append(peak_ang)
             out_sig.append(s)
@@ -295,6 +297,7 @@ def harris_sift(
     desc_sigma: float = 1.5,
     rotate_grid: bool = False,
     ori_gauss: bool = False,
+    ori_parabola: bool = False,
     trilinear: bool = False,
     multi_ori: bool = False,
     clip_desc: bool = False,
@@ -317,7 +320,7 @@ def harris_sift(
 
     sigmas = np.full(len(xy_h), desc_sigma)
     xy_ori, angles_ori, sigmas_ori = _assign_oris_multi(
-        img, xy_h, sigmas, multi_ori=multi_ori, ori_gauss=ori_gauss)
+        img, xy_h, sigmas, multi_ori=multi_ori, ori_gauss=ori_gauss, ori_parabola=ori_parabola)
 
     if len(xy_ori) == 0:
         return np.zeros((0, 2), np.float64), np.zeros((0, 128), np.float32)
@@ -338,7 +341,8 @@ def sift(
     edge_kps: bool = False,      # ③ Lowe 2004 §4: 헤시안 비율로 엣지 키포인트 제거
     ori_gauss: bool = False,     # ⑤a Lowe 2004 §5: 방향 히스토그램 Gaussian 가중
     trilinear: bool = False,     # ④ Lowe 2004 §6.1: 쌍선형 보간 + 가우시안 가중
-    multi_ori: bool = False,     # ⑤b Lowe 2004 §5: 복수 방향 + 파라볼라 피크 보간
+    multi_ori: bool = False,     # ⑤b Lowe 2004 §5: 복수 방향 (80% 이상 모든 피크)
+    ori_parabola: bool = False,  # ⑤c Lowe 2004 §5: 파라볼라 보간으로 sub-bin 각도 추정
     clip_desc: bool = False,     # ⑥ Lowe 2004 §6.1: 기술자 0.2 clip 후 재정규화
     upsample: bool = False,      # ⑦ Lowe 2004 §3.3: 첫 옥타브를 2× 업샘플링
     n_octaves: int = 4,
@@ -381,7 +385,7 @@ def sift(
 
     # 방향 할당 (원본 gray 사용)
     xy_ori, angles_ori, sigmas_ori = _assign_oris_multi(
-        gray, xy_det, sigmas, multi_ori=multi_ori, ori_gauss=ori_gauss)
+        gray, xy_det, sigmas, multi_ori=multi_ori, ori_gauss=ori_gauss, ori_parabola=ori_parabola)
 
     if len(xy_ori) == 0:
         return np.zeros((0, 2), np.float64), np.zeros((0, 128), np.float32)

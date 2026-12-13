@@ -58,7 +58,8 @@ logs/ai_log.md       AI-use record (goes into the report)
 | `edge_kps`   | ③ Lowe 2004 §4: Hessian 비율로 엣지 위 키포인트 제거 |
 | `ori_gauss`  | ⑤a Lowe 2004 §5: 방향 히스토그램 Gaussian 가중 (sigma=1.5×kp_sigma) |
 | `trilinear`  | ④ Lowe 2004 §6.1: 삼선형 보간 + Gaussian 가중 |
-| `multi_ori`  | ⑤b Lowe 2004 §5: 복수 dominant orientation (파라볼라 피크 보간) |
+| `multi_ori`    | ⑤b Lowe 2004 §5: 복수 dominant orientation (80% 이상 모든 피크) |
+| `ori_parabola` | ⑤c Lowe 2004 §5: 파라볼라 보간으로 dominant orientation sub-bin 정밀화 |
 | `clip_desc`  | ⑥ Lowe 2004 §6.1: 디스크립터 값 0.2 클리핑 후 재정규화 |
 | `upsample`   | ⑦ Lowe 2004 §3.3: 첫 옥타브 2× 업샘플 |
 

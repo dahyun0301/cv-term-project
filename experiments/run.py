@@ -180,8 +180,8 @@ def run_e1a():
     os.makedirs(out_dir, exist_ok=True)
 
     # 최종 버전 플래그 (⑦ upsample 제외 — 속도 문제)
-    # sift()는 탐색(subpixel, filter_kps) + 기술자 플래그 모두 받음
-    sift_flags = dict(rotate_grid=True, subpixel=True, filter_kps=True,
+    sift_flags = dict(rotate_grid=True, subpixel=True,
+                      contrast_kps=True, edge_kps=True,
                       trilinear=True, multi_ori=True, clip_desc=True)
     # harris_sift()는 탐색 단계 없이 기술자 플래그만 받음
     desc_flags = dict(rotate_grid=True, trilinear=True, multi_ori=True, clip_desc=True)
@@ -315,10 +315,11 @@ def run_e1a():
 
 def run_e1b():
     """
-    E1b: 강의 버전 베이스라인 → 7단계 누적 개선 → ablation.
+    E1b: 강의 버전 베이스라인 → 5단계 누적 개선 → ablation.
 
-    개선 순서: ① rotate_grid → ⑤ multi_ori → ② subpixel
-               → ③ filter_kps → ④ trilinear → ⑦ upsample → ⑥ clip_desc
+    베이스라인: rotate_grid=True, contrast_kps=True (강의 필수 요소)
+    개선 순서: ⑤ multi_ori → ② subpixel → ③ edge_kps
+               → ④ trilinear → ⑦ upsample → ⑥ clip_desc
     """
     tools_dir = os.path.join(os.path.dirname(__file__), '..', 'tools')
     if tools_dir not in sys.path:
@@ -383,40 +384,37 @@ def run_e1b():
 
     # ══════════════════════════════════════════════════════════════════════════
     # 누적 개선 단계 정의: (레이블, 플래그 dict, vis_slug)
+    # 베이스라인 = 강의 필수: rotate_grid + contrast_kps
     # ══════════════════════════════════════════════════════════════════════════
     steps = [
         ("베이스라인",
-         dict(rotate_grid=False, subpixel=False, filter_kps=False,
+         dict(rotate_grid=True,  contrast_kps=True,  subpixel=False, edge_kps=False,
               trilinear=False,  multi_ori=False,  clip_desc=False, upsample=False),
          "s0_baseline"),
-        ("+① rotate_grid",
-         dict(rotate_grid=True,  subpixel=False, filter_kps=False,
-              trilinear=False,  multi_ori=False,  clip_desc=False, upsample=False),
-         "s1_rotate_grid"),
         ("+⑤ multi_ori",
-         dict(rotate_grid=True,  subpixel=False, filter_kps=False,
+         dict(rotate_grid=True,  contrast_kps=True,  subpixel=False, edge_kps=False,
               trilinear=False,  multi_ori=True,   clip_desc=False, upsample=False),
-         "s2_multi_ori"),
+         "s1_multi_ori"),
         ("+② subpixel",
-         dict(rotate_grid=True,  subpixel=True,  filter_kps=False,
+         dict(rotate_grid=True,  contrast_kps=True,  subpixel=True,  edge_kps=False,
               trilinear=False,  multi_ori=True,   clip_desc=False, upsample=False),
-         "s3_subpixel"),
-        ("+③ filter_kps",
-         dict(rotate_grid=True,  subpixel=True,  filter_kps=True,
+         "s2_subpixel"),
+        ("+③ edge_kps",
+         dict(rotate_grid=True,  contrast_kps=True,  subpixel=True,  edge_kps=True,
               trilinear=False,  multi_ori=True,   clip_desc=False, upsample=False),
-         "s4_filter_kps"),
+         "s3_edge_kps"),
         ("+④ trilinear",
-         dict(rotate_grid=True,  subpixel=True,  filter_kps=True,
+         dict(rotate_grid=True,  contrast_kps=True,  subpixel=True,  edge_kps=True,
               trilinear=True,   multi_ori=True,   clip_desc=False, upsample=False),
-         "s5_trilinear"),
+         "s4_trilinear"),
         ("+⑦ upsample",
-         dict(rotate_grid=True,  subpixel=True,  filter_kps=True,
+         dict(rotate_grid=True,  contrast_kps=True,  subpixel=True,  edge_kps=True,
               trilinear=True,   multi_ori=True,   clip_desc=False, upsample=True),
-         "s6_upsample"),
+         "s5_upsample"),
         ("+⑥ clip_desc (최종)",
-         dict(rotate_grid=True,  subpixel=True,  filter_kps=True,
+         dict(rotate_grid=True,  contrast_kps=True,  subpixel=True,  edge_kps=True,
               trilinear=True,   multi_ori=True,   clip_desc=True,  upsample=True),
-         "s7_final"),
+         "s6_final"),
     ]
 
     # ── 단계별 실행 ───────────────────────────────────────────────────────────
@@ -440,10 +438,9 @@ def run_e1b():
     # Ablation: 최종에서 하나씩 끄기
     # ══════════════════════════════════════════════════════════════════════════
     ablation_defs = [
-        ("최종 -① rotate_grid", {**final_flags, 'rotate_grid': False}, "abl_rotate_grid"),
         ("최종 -⑤ multi_ori",   {**final_flags, 'multi_ori':   False}, "abl_multi_ori"),
         ("최종 -② subpixel",    {**final_flags, 'subpixel':    False}, "abl_subpixel"),
-        ("최종 -③ filter_kps",  {**final_flags, 'filter_kps':  False}, "abl_filter_kps"),
+        ("최종 -③ edge_kps",    {**final_flags, 'edge_kps':    False}, "abl_edge_kps"),
         ("최종 -④ trilinear",   {**final_flags, 'trilinear':   False}, "abl_trilinear"),
         ("최종 -⑦ upsample",    {**final_flags, 'upsample':    False}, "abl_upsample"),
         ("최종 -⑥ clip_desc",   {**final_flags, 'clip_desc':   False}, "abl_clip_desc"),

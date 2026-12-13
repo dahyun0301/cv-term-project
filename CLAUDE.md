@@ -45,6 +45,22 @@ logs/dev_log.md      dated log: what failed, what changed (goes into the report)
 logs/ai_log.md       AI-use record (goes into the report)
 ```
 
+## E1b SIFT 플래그 정의
+
+**강의 버전 베이스라인** (둘 다 ON, 나머지 OFF):
+- `rotate_grid=True`  — 강의: 16×16 격자를 dominant orientation만큼 회전
+- `contrast_kps=True` — 강의: |DoG| < threshold 인 약한 키포인트 제거 (26-neighbor 극값 필터)
+
+**논문 추가 플래그** (Lowe 2004 등, 강의 미포함):
+| 플래그 | 설명 |
+|---|---|
+| `subpixel` | ② Brown & Lowe 2002: 테일러 2차 전개로 극값 위치 정밀화 |
+| `edge_kps` | ③ Lowe 2004 §4: Hessian 비율로 엣지 위 키포인트 제거 |
+| `trilinear` | ④ Lowe 2004 §6.1: 삼선형 보간 + Gaussian 가중 |
+| `multi_ori` | ⑤ Lowe 2004 §5: 복수 dominant orientation |
+| `clip_desc` | ⑥ Lowe 2004 §6.1: 디스크립터 값 0.2 클리핑 후 재정규화 |
+| `upsample`  | ⑦ Lowe 2004 §3.3: 첫 옥타브 2× 업샘플 |
+
 ## Experiments
 Each experiment: fixed random seed, writes stats + at least one figure to `results/<EXP>/`.
 Before running a new experiment, remind the student to write a **prediction** in `logs/dev_log.md` first.

@@ -321,9 +321,12 @@ def harris_sift(
 
 def sift(
     img: np.ndarray,
-    rotate_grid: bool = False,   # ① Lowe 2004 §6.1: 샘플 격자를 주방향만큼 회전
+    # ── 강의 버전 플래그 (강의 슬라이드에 명시) ──────────────────────────────
+    rotate_grid: bool = False,   # 강의: 16×16 격자를 dominant orientation만큼 회전
+    contrast_kps: bool = False,  # 강의: |DoG| < threshold인 약한 키포인트 제거
+    # ── 논문 추가 플래그 (Lowe 2004 등, 강의 미포함) ─────────────────────────
     subpixel: bool = False,      # ② Brown & Lowe 2002: 서브픽셀·서브스케일 보정
-    filter_kps: bool = False,    # ③ Lowe 2004 §4: 저대비·엣지 키포인트 제거
+    edge_kps: bool = False,      # ③ Lowe 2004 §4: 헤시안 비율로 엣지 키포인트 제거
     trilinear: bool = False,     # ④ Lowe 2004 §6.1: 쌍선형 보간 + 가우시안 가중
     multi_ori: bool = False,     # ⑤ Lowe 2004 §5: 복수 방향 + 파라볼라 피크 보간
     clip_desc: bool = False,     # ⑥ Lowe 2004 §6.1: 기술자 0.2 clip 후 재정규화
@@ -356,7 +359,7 @@ def sift(
     ss   = build_scale_space(gray_proc, n_octaves, n_scales, sigma0)
     dogs = dog(ss)
     xy_det, sigmas = _find_extrema_with_info(
-        dogs, subpixel=subpixel, filter_kps=filter_kps)
+        dogs, subpixel=subpixel, contrast_kps=contrast_kps, edge_kps=edge_kps)
 
     if upsample and len(xy_det) > 0:
         # 업샘플 공간 좌표·sigma → 원본 공간으로 변환

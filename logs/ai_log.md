@@ -128,3 +128,30 @@
 **kept / changed / why**: *(학생 작성)*
 
 **errors found**: *(학생 작성)*
+
+---
+
+## 2026-12-13 — E1b 재시작: baseline 재정의, 플래그 분리, 새 baseline 실행
+
+**요청**:
+1. `filter_kps` 를 `contrast_kps` (강의: contrast threshold)와 `edge_kps` (논문: Hessian ratio)로 분리
+2. contrast threshold를 [0,255] 이미지·n_scales=5 기준으로 보정 (≈4.38)
+3. 새 baseline 정의: `rotate_grid=True`, `contrast_kps=True`, 나머지 OFF
+4. CLAUDE.md에 E1b 플래그 정의 (강의 vs 논문) 추가
+5. 이전 결과 → `results/E1b/exploratory/`로 이동, README 업데이트
+6. 새 baseline 6개 조건 평가 + 4가지 진단, `results/E1b/stepwise/step0_baseline/`에 저장
+
+**생성·수정된 파일**:
+- `src/pano/sift_detect.py` — `filter_kps` → `contrast_kps` + `edge_kps` 분리, threshold 자동 보정
+- `src/pano/sift_desc.py` — `sift()` 시그니처 갱신
+- `experiments/run.py` — E1b steps/ablation 재정의 (새 baseline부터)
+- `experiments/diag_e1a.py`, `diag_ransac.py`, `diag_e1b_wrongdist.py`, `diag_e1b_baseline.py`, `diag_contrast.py`, `_e1b_step1.py`, `_tol_sweep.py` — 플래그명 일괄 갱신
+- `CLAUDE.md` — E1b 플래그 표 추가
+- `results/E1b/exploratory/README.md` — 잘못된 baseline 명시
+- `results/E1b/stepwise/step0_baseline/diag.txt`, `baseline_matches.csv` — 새 baseline 결과
+- `experiments/diag_step0_baseline.py` — 새 baseline 평가 스크립트 (신규)
+- `logs/dev_log.md` — 결과 및 예측 비교 기록
+
+**kept / changed / why**: *(학생 작성)*
+
+**errors found**: *(학생 작성)*

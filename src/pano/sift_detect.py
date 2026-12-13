@@ -149,30 +149,45 @@ def _subpixel_refine(dogs_oct, s, r, c, max_iter=5):
 
 def _find_extrema_with_info(
     dogs: list[list[np.ndarray]],
-    contrast_thresh: float = 0.03,
+    contrast_thresh: float = None,
     edge_thresh: float = 10.0,
     subpixel: bool = False,
-    filter_kps: bool = False,
+    contrast_kps: bool = False,
+    edge_kps: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     DoG 3D 극값 탐색. xy와 각 키포인트의 절대 sigma를 함께 반환.
 
-    플래그:
-      subpixel=False  (강의 버전): 이산 위치 그대로 사용
-      subpixel=True   ② Brown & Lowe 2002: Taylor 전개 서브픽셀·서브스케일 보정
-      filter_kps=False (강의 버전): 모든 극값 통과
-      filter_kps=True  ③ Lowe 2004 §4: 저대비(0.03)·엣지(r=10) 키포인트 제거
+    contrast_thresh: None이면 이미지 범위·n_scales에 맞춰 자동 계산.
+      Lowe 2004 기준값 0.03은 [0,1] 이미지, n_scales=3 가정.
+      우리 이미지는 [0,255]이고 n_scales=5이므로:
+        threshold = 0.03 × 255 × (2^(1/n_scales)-1) / (2^(1/3)-1)  ≈ 4.38
 
-    극값 판별을 벡터화:
-    - 각 스케일 s에서 Dm/D/Dp 세 레이어의 3×3 슬라이스 25개와 비교
+    플래그:
+      subpixel=False    (강의 미포함): 이산 위치 그대로 사용
+      subpixel=True     ② Brown & Lowe 2002: Taylor 전개 서브픽셀·서브스케일 보정
+      contrast_kps=False (강의 버전): 모든 극값 통과
+      contrast_kps=True  (강의 버전): |DoG| < threshold인 약한 키포인트 제거
+      edge_kps=False    (강의 미포함): 엣지 필터 없음
+      edge_kps=True     ③ Lowe 2004 §4: 헤시안 비율(r=10) 엣지 키포인트 제거
 
     Returns
     -------
     xy     : (N, 2) float64 — 원본 이미지 좌표 (x=col, y=row)
     sigmas : (N,)  float64 — 키포인트별 절대 sigma 값
     """
-    edge_ratio = (edge_thresh + 1.0) ** 2 / edge_thresh
     n_scales   = len(dogs[0]) - 2   # dogs = n_scales+2 per octave
+
+    if contrast_thresh is None:
+        # Lowe's 0.03: [0,1] 이미지, n_scales=3 (k=2^(1/3))
+        # 보정 ①: 이미지 범위 [0,255] → ×255
+        # 보정 ②: n_scales=5이면 한 DoG 단계의 sigma 간격이 좁아져 DoG 절대값이 작아짐
+        #         → (2^(1/n_scales)-1) / (2^(1/3)-1) 비율만큼 임계값도 낮춤
+        k_ref = 2.0 ** (1.0 / 3) - 1.0            # ≈ 0.260  (n_scales=3 기준)
+        k_cur = 2.0 ** (1.0 / n_scales) - 1.0     # ≈ 0.149  (n_scales=5)
+        contrast_thresh = 0.03 * 255.0 * k_cur / k_ref   # ≈ 4.38 for n_scales=5
+
+    edge_ratio = (edge_thresh + 1.0) ** 2 / edge_thresh
 
     all_xy, all_sigma = [], []
 
@@ -208,11 +223,12 @@ def _find_extrema_with_info(
                         continue
                     sr, rr, cr, offset, D_hat = result
 
-                    if filter_kps:
-                        # ③ Lowe 2004 §4: 저대비 제거
+                    if contrast_kps:
+                        # 강의 버전: |DoG| < threshold → 제거
                         if abs(D_hat) < contrast_thresh:
                             continue
-                        # ③ 엣지 필터 (Lowe 2004 식 10)
+                    if edge_kps:
+                        # ③ Lowe 2004 §4: 헤시안 비율 엣지 필터
                         D2  = dogs_oct[sr]
                         if not (1 <= rr < H - 1 and 1 <= cr < W - 1):
                             continue
@@ -230,12 +246,16 @@ def _find_extrema_with_info(
                     sigma_abs = 1.6 * (2.0 ** (sr / n_scales)) * scale
 
                 else:
-                    # 강의 버전: 이산 위치 그대로 사용
-                    if filter_kps:
-                        # ③ 이산 위치에서도 대비·엣지 필터 적용 가능
+                    # 이산 위치 그대로 사용
+                    if contrast_kps:
+                        # 강의 버전: |DoG| < threshold → 제거
                         if not (1 <= r0 < H - 1 and 1 <= c0 < W - 1):
                             continue
                         if abs(D[r0, c0]) < contrast_thresh:
+                            continue
+                    if edge_kps:
+                        # ③ Lowe 2004 §4: 헤시안 비율 엣지 필터
+                        if not (1 <= r0 < H - 1 and 1 <= c0 < W - 1):
                             continue
                         Dxx = D[r0, c0 + 1] + D[r0, c0 - 1] - 2 * D[r0, c0]
                         Dyy = D[r0 + 1, c0] + D[r0 - 1, c0] - 2 * D[r0, c0]
@@ -260,10 +280,11 @@ def _find_extrema_with_info(
 
 def find_extrema(
     dogs: list[list[np.ndarray]],
-    contrast_thresh: float = 0.03,
+    contrast_thresh: float = None,
     edge_thresh: float = 10.0,
     subpixel: bool = False,
-    filter_kps: bool = False,
+    contrast_kps: bool = False,
+    edge_kps: bool = False,
 ) -> np.ndarray:
     """
     DoG 극값(키포인트) 탐색. 공개 API.
@@ -273,5 +294,7 @@ def find_extrema(
     xy : (N, 2) float64  — (x, y) = (col, row) 순서
     """
     xy, _ = _find_extrema_with_info(dogs, contrast_thresh, edge_thresh,
-                                     subpixel=subpixel, filter_kps=filter_kps)
+                                     subpixel=subpixel,
+                                     contrast_kps=contrast_kps,
+                                     edge_kps=edge_kps)
     return xy

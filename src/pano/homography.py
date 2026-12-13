@@ -76,8 +76,12 @@ def reproj_error(H: np.ndarray, src: np.ndarray, dst: np.ndarray) -> np.ndarray:
     """
     src = np.asarray(src, dtype=np.float64)
     dst = np.asarray(dst, dtype=np.float64)
-    h = np.c_[src, np.ones(len(src))] @ H.T   # (N, 3)
-    proj = h[:, :2] / h[:, 2:3]               # 비동차 변환
+    h    = np.c_[src, np.ones(len(src))] @ H.T    # (N, 3)
+    w    = h[:, 2].copy()
+    safe = np.abs(w) > 1e-10
+    w[~safe] = 1.0                                 # 0 대신 1로 채워 나눗셈 회피
+    proj = h[:, :2] / w[:, None]
+    proj[~safe] = 1e9                              # 사후에 무한대 처리
     return np.linalg.norm(proj - dst, axis=1)
 
 
@@ -91,12 +95,49 @@ def ransac(
     """
     RANSAC 으로 강건한 호모그래피 추정.
 
+    알고리즘:
+    1. 무작위로 4개 대응점 선택
+    2. DLT 로 H 추정
+    3. 재투영 오차 < tau 인 점 → 인라이어
+    4. n_iter 반복 후 인라이어가 가장 많은 H 반환
+
     Returns
     -------
-    H       : (3, 3) float64  — 최선 호모그래피
+    H       : (3, 3) float64  — 최선 호모그래피 (인라이어 전체 재적합)
     inliers : (K,)  bool     — 인라이어 마스크
     """
-    raise NotImplementedError
+    src = np.asarray(src, dtype=np.float64)
+    dst = np.asarray(dst, dtype=np.float64)
+    n = len(src)
+    assert n >= 4, "RANSAC 최소 4개 대응점 필요"
+
+    rng = np.random.default_rng(seed)
+    best_inliers = np.zeros(n, dtype=bool)
+    best_count   = 0
+
+    for _ in range(n_iter):
+        idx = rng.choice(n, 4, replace=False)
+        try:
+            H_cand = dlt(src[idx], dst[idx])
+        except Exception:
+            continue
+
+        errs = reproj_error(H_cand, src, dst)
+        mask = errs < tau
+
+        if mask.sum() > best_count:
+            best_count   = int(mask.sum())
+            best_inliers = mask
+
+    # 인라이어 전체로 재적합
+    if best_count >= 4:
+        H_final = dlt(src[best_inliers], dst[best_inliers])
+        # 재적합 후 인라이어 마스크 갱신
+        best_inliers = reproj_error(H_final, src, dst) < tau
+    else:
+        H_final = dlt(src, dst)   # fallback: 전체 점 사용
+
+    return H_final, best_inliers
 
 
 def refit_inliers(
@@ -105,4 +146,4 @@ def refit_inliers(
     inliers: np.ndarray,
 ) -> np.ndarray:
     """인라이어 전체로 DLT 재적합."""
-    raise NotImplementedError
+    return dlt(src[inliers], dst[inliers])

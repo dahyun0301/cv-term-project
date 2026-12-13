@@ -1,0 +1,56 @@
+# ============================================================
+# 실제 사용 플래그
+# ============================================================
+# SIFT:
+#   rotate_grid    = True
+#   contrast_kps   = True   # 과제 2.2절 필수(슬라이드 밖): |DoG| < auto_thresh(≈4.38) 약한 키포인트 제거
+#   subpixel       = False
+#   edge_kps       = False
+#   ori_gauss      = False
+#   trilinear      = False
+#   multi_ori      = False
+#   clip_desc      = False
+#   upsample       = False
+# Harris descriptor (SIFT와 동일, contrast_kps 없음):
+#   rotate_grid    = True
+#   ori_gauss      = False
+#   trilinear      = False
+#   multi_ori      = False
+#   clip_desc      = False
+#   harris_sigma   = 1.0
+#   harris_k       = 0.05
+#   harris_thresh  = 1e-6
+#   harris_nms     = 5
+#   desc_sigma     = 1.5  (고정 스케일)
+# ratio = 0.75,  tol_adj = [2, 4, 6, 8],  tol_ds = 2.0
+# ============================================================
+condition,detector,n_kps_a,n_kps_b,n_match,n_ok,precision,tol,source
+adj0-1,SIFT,1515,1724,70,21,0.3000,4,dense8pt
+adj0-1,Harris,3181,3204,154,29,0.1883,4,dense8pt
+adj1-2,SIFT,1724,1468,112,37,0.3304,4,dense10pt
+adj1-2,Harris,3204,3318,174,53,0.3046,4,dense10pt
+ds1.5x,SIFT,1515,938,208,117,0.5625,2,test_pairs_T
+ds1.5x,Harris,3181,1379,95,33,0.3474,2,test_pairs_T
+ds2x,SIFT,1515,541,88,67,0.7614,2,test_pairs_T
+ds2x,Harris,3181,807,63,8,0.1270,2,test_pairs_T
+ds3x,SIFT,1515,221,82,19,0.2317,2,test_pairs_T
+ds3x,Harris,3181,342,125,1,0.0080,2,test_pairs_T
+
+# == 인접 프레임 복수 tol ==
+pair,detector,tol,n_kps_a,n_kps_b,n_match,n_ok,precision
+0-1,SIFT,2,1515,1724,70,12,0.1714
+0-1,SIFT,4,1515,1724,70,21,0.3000
+0-1,SIFT,6,1515,1724,70,32,0.4571
+0-1,SIFT,8,1515,1724,70,39,0.5571
+0-1,Harris,2,3181,3204,154,16,0.1039
+0-1,Harris,4,3181,3204,154,29,0.1883
+0-1,Harris,6,3181,3204,154,41,0.2662
+0-1,Harris,8,3181,3204,154,53,0.3442
+1-2,SIFT,2,1724,1468,112,14,0.1250
+1-2,SIFT,4,1724,1468,112,37,0.3304
+1-2,SIFT,6,1724,1468,112,42,0.3750
+1-2,SIFT,8,1724,1468,112,50,0.4464
+1-2,Harris,2,3204,3318,174,24,0.1379
+1-2,Harris,4,3204,3318,174,53,0.3046
+1-2,Harris,6,3204,3318,174,63,0.3621
+1-2,Harris,8,3204,3318,174,73,0.4195

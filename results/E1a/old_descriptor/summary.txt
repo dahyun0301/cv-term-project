@@ -1,0 +1,17 @@
+=== E1a: Harris vs SIFT 검출기 (기술자: 최종 버전 플래그 ①~⑥) ===
+  인접 프레임 0-1 T: 체크포인트 DLT  (tol=4px)
+  인접 프레임 1-2 T: 체크포인트 DLT  (tol=4px)
+  다운스케일 T: test_pairs.downscaled_copy 정확한 행렬 (tol=2px)
+
+쌍                    검출기       kps_a  kps_b     매칭     정답  precision
+----------------------------------------------------------------------
+frame0↔frame1 (체크포인트 DLT) SIFT       5720   5624    215     52     24.2%
+frame0↔frame1 (체크포인트 DLT) Harris     5046   4988    225     50     22.2%
+frame1↔frame2 (체크포인트 DLT) SIFT       5624   6081    247     90     36.4%
+frame1↔frame2 (체크포인트 DLT) Harris     4988   5161    280    110     39.3%
+frame0 vs 1.5x       SIFT       5720   2765    690    632     91.6%
+frame0 vs 1.5x       Harris     5046   2223     97     34     35.1%
+frame0 vs 2.0x       SIFT       5720   1657    326    255     78.2%
+frame0 vs 2.0x       Harris     5046   1307     31      6     19.4%
+frame0 vs 3.0x       SIFT       5720    673    103     65     63.1%
+frame0 vs 3.0x       Harris     5046    537     23      0      0.0%

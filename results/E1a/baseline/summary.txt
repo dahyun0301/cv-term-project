@@ -1,0 +1,58 @@
+============================================================
+실제 사용 플래그
+============================================================
+SIFT:
+  rotate_grid    = True
+  contrast_kps   = True   # 과제 2.2절 필수(슬라이드 밖): |DoG| < auto_thresh(≈4.38) 약한 키포인트 제거
+  subpixel       = False
+  edge_kps       = False
+  ori_gauss      = False
+  trilinear      = False
+  multi_ori      = False
+  clip_desc      = False
+  upsample       = False
+Harris descriptor (SIFT와 동일, contrast_kps 없음):
+  rotate_grid    = True
+  ori_gauss      = False
+  trilinear      = False
+  multi_ori      = False
+  clip_desc      = False
+  harris_sigma   = 1.0
+  harris_k       = 0.05
+  harris_thresh  = 1e-6
+  harris_nms     = 5
+  desc_sigma     = 1.5  (고정 스케일)
+ratio = 0.75,  tol_adj = [2, 4, 6, 8],  tol_ds = 2.0
+============================================================
+
+== 인접 프레임 (복수 tol) ==
+pair    det  tol  kps_a  kps_b  match  n_ok    prec
+ 0-1   SIFT    2   1515   1724     70    12   17.1%
+ 0-1   SIFT    4   1515   1724     70    21   30.0%
+ 0-1   SIFT    6   1515   1724     70    32   45.7%
+ 0-1   SIFT    8   1515   1724     70    39   55.7%
+ 0-1 Harris    2   3181   3204    154    16   10.4%
+ 0-1 Harris    4   3181   3204    154    29   18.8%
+ 0-1 Harris    6   3181   3204    154    41   26.6%
+ 0-1 Harris    8   3181   3204    154    53   34.4%
+ 1-2   SIFT    2   1724   1468    112    14   12.5%
+ 1-2   SIFT    4   1724   1468    112    37   33.0%
+ 1-2   SIFT    6   1724   1468    112    42   37.5%
+ 1-2   SIFT    8   1724   1468    112    50   44.6%
+ 1-2 Harris    2   3204   3318    174    24   13.8%
+ 1-2 Harris    4   3204   3318    174    53   30.5%
+ 1-2 Harris    6   3204   3318    174    63   36.2%
+ 1-2 Harris    8   3204   3318    174    73   42.0%
+
+== 축소본 (tol=2px) + 인접 프레임 (tol=4px) ==
+      cond    det  kps_a  kps_b  match    ok    prec  tol          ref
+    adj0-1   SIFT   1515   1724     70    21   30.0%    4     dense8pt
+    adj0-1 Harris   3181   3204    154    29   18.8%    4     dense8pt
+    adj1-2   SIFT   1724   1468    112    37   33.0%    4    dense10pt
+    adj1-2 Harris   3204   3318    174    53   30.5%    4    dense10pt
+    ds1.5x   SIFT   1515    938    208   117   56.2%    2 test_pairs_T
+    ds1.5x Harris   3181   1379     95    33   34.7%    2 test_pairs_T
+      ds2x   SIFT   1515    541     88    67   76.1%    2 test_pairs_T
+      ds2x Harris   3181    807     63     8   12.7%    2 test_pairs_T
+      ds3x   SIFT   1515    221     82    19   23.2%    2 test_pairs_T
+      ds3x Harris   3181    342    125     1    0.8%    2 test_pairs_T

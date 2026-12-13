@@ -279,6 +279,47 @@ E1b 개선 단계 메모: 18:xx~19:41에 개선 7개를 예측 없이 한꺼번�
 
 ---
 
+## 2026-12-13 E1a 결과 (baseline descriptor)
+
+**사용 플래그**
+
+| 플래그 | 값 | 비고 |
+|---|---|---|
+| `rotate_grid`  | True  | 강의 버전 |
+| `contrast_kps` | True  | 과제 2.2절 필수(슬라이드 밖) — auto_thresh≈4.38 |
+| `subpixel`     | False | 논문 플래그 |
+| `edge_kps`     | False | 논문 플래그 |
+| `ori_gauss`    | False | 논문 플래그 |
+| `trilinear`    | False | 논문 플래그 |
+| `multi_ori`    | False | 논문 플래그 |
+| `clip_desc`    | False | 논문 플래그 |
+| `upsample`     | False | 논문 플래그 |
+
+Harris: `harris_sigma=1.0, k=0.05, thresh=1e-6, nms=5, desc_sigma=1.5` / `ratio=0.75`  
+참조 H: 체크포인트 dense DLT (0-1: 8점 avg=1.26px, 1-2: 10점 avg=1.04px)
+
+**인접 프레임 (dense H)**
+
+| 쌍 | 검출기 | 매칭 | tol=2 n_ok | tol=2 prec | tol=4 n_ok | tol=4 prec | tol=6 n_ok | tol=6 prec | tol=8 n_ok | tol=8 prec |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0-1 | SIFT   |  70 | 12 | 17.1% | 21 | 30.0% | 32 | 45.7% | 39 | 55.7% |
+| 0-1 | Harris | 154 | 16 | 10.4% | 29 | 18.8% | 41 | 26.6% | 53 | 34.4% |
+| 1-2 | SIFT   | 112 | 14 | 12.5% | 37 | 33.0% | 42 | 37.5% | 50 | 44.6% |
+| 1-2 | Harris | 174 | 24 | 13.8% | 53 | 30.5% | 63 | 36.2% | 73 | 42.0% |
+
+**축소본 (test_pairs T, tol=2px)**
+
+| 조건 | 검출기 | kps_a | kps_b | 매칭 | 정답(n_ok) | precision |
+|---|---|---|---|---|---|---|
+| 1.5× | SIFT   | 1515 |  938 | 208 | 117 | 56.2% |
+| 1.5× | Harris | 3181 | 1379 |  95 |  33 | 34.7% |
+| 2×   | SIFT   | 1515 |  541 |  88 |  67 | 76.1% |
+| 2×   | Harris | 3181 |  807 |  63 |   8 | 12.7% |
+| 3×   | SIFT   | 1515 |  221 |  82 |  19 | 23.2% |
+| 3×   | Harris | 3181 |  342 | 125 |   1 |  0.8% |
+
+---
+
 ## 2026-12-13 E1b 2단계 예측: subpixel (실행 전)
 추가 기능: DoG의 26-neighbor extremum 주변을 x, y, σ에 대한 2차 Taylor expansion으로 근사해 sub-pixel 위치와 sub-scale을 추정 (Brown & Lowe 2002, Lowe 2004 §4, 슬라이드 밖)
 근거: step1 이후에도 1.5× downscale precision(91.9%)이 2×(96.2%)보다 낮은 역전이 남았다. scale 비율이 기댓값 ±10%를 벗어난 key point 쌍이 1.5×에서 46.5%, 3×에서 51.3%로, 2×(35.0%)보다 많다. 2×는 octave 하나와 정확히 맞지만 1.5×와 3×는 scale level 사이에 걸려 key point scale이 이웃 level로 어긋나고, 그만큼 descriptor window 크기가 달라진다.

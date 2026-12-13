@@ -1,0 +1,437 @@
+# experiments/diag_step1_edge.py
+# E1b step1: baseline + edge_kps=True 비교 평가
+#   [매칭] 6개 조건 × 2버전 나란히 비교
+#   [2] 방향 애매함 비율
+#   [1] 방향 추정 정확도 (회전본 쌍)
+#   [3] 오답의 엣지 비율 (1.5/2/3×)
+#   [4] 디스크립터 안정성 + nearest-wrong 분포
+#   [scale] sigma_b/sigma_a 분포
+import os, sys, csv, io
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'tools'))
+
+import numpy as np
+import cv2
+
+from src.pano.sift_desc import sift, _assign_oris_multi, _describe_multi
+from src.pano.sift_detect import build_scale_space, dog, _find_extrema_with_info
+from src.pano.filters import gradients as grad_fn
+from src.pano.match import ratio_test_match
+from test_pairs import downscaled_copy, rotated_copy, correct_matches
+
+FRAME0  = os.path.join(os.path.dirname(__file__), '..', 'data', 'frames',
+                        'set1_take4', 'frame_000.jpg')
+OUT_DIR = os.path.join(os.path.dirname(__file__), '..', 'results', 'E1b', 'stepwise', 'step1_edge')
+os.makedirs(OUT_DIR, exist_ok=True)
+
+BASELINE = dict(rotate_grid=True, contrast_kps=True, ori_gauss=False,
+                subpixel=False, edge_kps=False, trilinear=False,
+                multi_ori=False, clip_desc=False, upsample=False)
+
+STEP1 = dict(rotate_grid=True, contrast_kps=True, ori_gauss=False,
+             subpixel=False, edge_kps=True, trilinear=False,
+             multi_ori=False, clip_desc=False, upsample=False)
+
+N_OCT, N_SC, SIG0 = 4, 5, 1.6
+_k_ref = 2.0 ** (1.0 / 3) - 1.0
+_k_cur = 2.0 ** (1.0 / N_SC) - 1.0
+CONTRAST_THR = 0.03 * 255.0 * _k_cur / _k_ref   # ≈ 4.38
+EDGE_THR     = 10.0
+EDGE_RATIO   = (EDGE_THR + 1) ** 2 / EDGE_THR   # ≈ 12.1
+
+
+# ── 내부 파이프라인 (angle/sigma 접근용) ─────────────────────────────────────
+
+def _run_pipeline(gray, edge_kps=False):
+    """edge_kps 플래그만 다른 내부 파이프라인. xy/desc/angles/sigmas 반환."""
+    gray = gray.astype(np.float64)
+    ss   = build_scale_space(gray, N_OCT, N_SC, SIG0)
+    dgs  = dog(ss)
+    xy_det, sigs_det = _find_extrema_with_info(dgs, subpixel=False,
+                                                contrast_kps=True, edge_kps=edge_kps)
+    if len(xy_det) == 0:
+        z2 = np.zeros((0, 2), np.float64)
+        z1 = np.zeros(0, np.float64)
+        return z2, np.zeros((0, 128), np.float32), z1, z1
+    xy_ori, ang_ori, sig_ori = _assign_oris_multi(gray, xy_det, sigs_det,
+                                                   multi_ori=False, ori_gauss=False)
+    desc = _describe_multi(gray, xy_ori, ang_ori, sig_ori,
+                           rotate_grid=True, trilinear=False, clip_desc=False)
+    return xy_ori, desc, ang_ori, sig_ori
+
+
+def _quality_info(gray):
+    """DoG 극값별 헤시안 비율 (필터 없이 전체 — baseline 기준 오답 성격 파악)."""
+    gray = gray.astype(np.float64)
+    ss   = build_scale_space(gray, N_OCT, N_SC, SIG0)
+    dgs  = dog(ss)
+    xs, ys, dog_vals, hess_rs = [], [], [], []
+    for oi, dogs_oct in enumerate(dgs):
+        sc = 2 ** oi
+        H, W = dogs_oct[0].shape
+        for s in range(1, len(dogs_oct) - 1):
+            D, Dm, Dp = dogs_oct[s], dogs_oct[s - 1], dogs_oct[s + 1]
+            ctr = D[1:-1, 1:-1]
+            mx = mn = None
+            for layer in (Dm, D, Dp):
+                for dr in range(3):
+                    for dc in range(3):
+                        if layer is D and dr == 1 and dc == 1:
+                            continue
+                        nb = layer[dr:dr + H - 2, dc:dc + W - 2]
+                        if mx is None:
+                            mx = ctr > nb; mn = ctr < nb
+                        else:
+                            mx &= ctr > nb; mn &= ctr < nb
+            for r0, c0 in np.argwhere(mx | mn) + 1:
+                r0, c0 = int(r0), int(c0)
+                dv = abs(D[r0, c0])
+                if 1 <= r0 < H - 1 and 1 <= c0 < W - 1:
+                    Dxx = D[r0, c0+1] + D[r0, c0-1] - 2*D[r0, c0]
+                    Dyy = D[r0+1, c0] + D[r0-1, c0] - 2*D[r0, c0]
+                    Dxy = (D[r0+1,c0+1] - D[r0+1,c0-1] -
+                           D[r0-1,c0+1] + D[r0-1,c0-1]) * 0.25
+                    det = Dxx*Dyy - Dxy**2
+                    hr = (Dxx+Dyy)**2 / det if det > 0 else 1e9
+                else:
+                    hr = 1e9
+                xs.append(c0 * sc); ys.append(r0 * sc)
+                dog_vals.append(dv); hess_rs.append(hr)
+    if not xs:
+        return np.zeros((0, 2)), np.zeros(0), np.zeros(0)
+    return np.column_stack([xs, ys]), np.array(dog_vals), np.array(hess_rs)
+
+
+def _lookup_quality(xy_target, xy_qual, dog_v, hess_r, tol=1.5):
+    dog_out  = np.full(len(xy_target), np.nan)
+    hess_out = np.full(len(xy_target), np.nan)
+    for i, pt in enumerate(xy_target):
+        d = np.linalg.norm(xy_qual - pt, axis=1)
+        j = int(np.argmin(d))
+        if d[j] <= tol:
+            dog_out[i]  = dog_v[j]
+            hess_out[i] = hess_r[j]
+    return dog_out, hess_out
+
+
+def _find_reproj_pairs(xy_a, sig_a, xy_b, sig_b, T, pos_tol=2.0, scale_tol=0.5):
+    sx  = float(np.sqrt(T[0, 0]**2 + T[1, 0]**2))
+    ph  = np.c_[xy_a, np.ones(len(xy_a))] @ T.T
+    proj = ph[:, :2] / ph[:, 2:3]
+    ia, ib = [], []
+    for i in range(len(xy_a)):
+        dists     = np.linalg.norm(xy_b - proj[i], axis=1)
+        exp_sig_b = sig_a[i] * sx
+        scale_ok  = np.abs(np.log2(sig_b / (exp_sig_b + 1e-12))) < scale_tol
+        ok = (dists < pos_tol) & scale_ok
+        js = np.where(ok)[0]
+        if len(js) > 0:
+            j = int(js[np.argmin(dists[js])])
+            ia.append(i); ib.append(j)
+    return np.array(ia, int), np.array(ib, int)
+
+
+def _ambiguous_ratio(gray, xy_det, sig_det):
+    """방향 히스토그램 2번째 봉우리 >= 80% 최고점 비율 (ori_gauss=False)."""
+    gray = gray.astype(np.float64)
+    H, W = gray.shape
+    _, _, mag_img, ang_img = grad_fn(gray)
+    n_bins = 36
+    bin_w  = 2 * np.pi / n_bins
+    ambig = total = 0
+    for i in range(len(xy_det)):
+        s  = float(sig_det[i])
+        ws = 1.5 * s
+        r  = max(int(round(3.0 * ws)), 1)
+        cx, cy = xy_det[i, 0], xy_det[i, 1]
+        ci, ri = int(round(cx)), int(round(cy))
+        r0 = max(ri-r, 0); r1 = min(ri+r+1, H)
+        c0 = max(ci-r, 0); c1 = min(ci+r+1, W)
+        if r1 <= r0 or c1 <= c0:
+            continue
+        a    = ang_img[r0:r1, c0:c1] % (2*np.pi)
+        hist = np.zeros(n_bins)
+        np.add.at(hist, (a / bin_w).astype(int) % n_bins, mag_img[r0:r1, c0:c1])
+        pk = hist.max()
+        if pk == 0:
+            continue
+        total += 1
+        h2 = hist.copy()
+        h2[np.argmax(h2)] = 0
+        if h2.max() >= 0.8 * pk:
+            ambig += 1
+    return ambig / max(total, 1), total, ambig
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# 메인
+# ════════════════════════════════════════════════════════════════════════════
+
+gray0 = cv2.imread(FRAME0, cv2.IMREAD_GRAYSCALE)
+assert gray0 is not None
+
+lines = ["=" * 70,
+         "step1_edge (edge_kps=True) vs baseline — frame_000.jpg",
+         f"contrast_thresh={CONTRAST_THR:.2f}, edge_thresh={EDGE_THR}",
+         "=" * 70, ""]
+
+print("step1 파이프라인 실행 중...")
+xy0_b, desc0_b, ang0_b, sig0_b = _run_pipeline(gray0, edge_kps=False)  # baseline
+xy0_e, desc0_e, ang0_e, sig0_e = _run_pipeline(gray0, edge_kps=True)   # step1
+print(f"  baseline kps : {len(xy0_b)}")
+print(f"  step1 kps    : {len(xy0_e)}")
+lines.append(f"frame0 kps  — baseline: {len(xy0_b)}  step1(+edge): {len(xy0_e)}")
+lines.append("")
+
+# ── [매칭] 6개 조건 × 2버전 ───────────────────────────────────────────────────
+print("\n[매칭] 6개 조건 × 2버전 비교")
+lines += ["[매칭] 6개 조건 비교 (baseline vs +edge_kps)",
+          f"  {'조건':<12}  {'매칭_base':>9}  {'정답_base':>9}  {'prec_base':>9}"
+          f"  {'매칭_step1':>10}  {'정답_step1':>10}  {'prec_step1':>10}"]
+
+conditions = []
+for f in (1.5, 2.0, 3.0):
+    img_b, T = downscaled_copy(gray0, f)
+    conditions.append((f"{f:.1f}x 축소", img_b, T))
+for a in (15, 30, 90):
+    img_b, T = rotated_copy(gray0, a)
+    conditions.append((f"{a}deg 회전", img_b, T))
+
+csv_rows = []
+for cname, img_b, T in conditions:
+    # baseline
+    xy_b_bl, desc_b_bl = sift(img_b, **BASELINE)
+    m_bl = ratio_test_match(desc0_b, desc_b_bl)
+    if len(m_bl) > 0:
+        ok_bl = correct_matches(xy0_b, xy_b_bl, m_bl, T)
+        n_ok_bl, prec_bl = int(ok_bl.sum()), float(ok_bl.mean())
+    else:
+        n_ok_bl, prec_bl = 0, 0.0
+    n_m_bl = len(m_bl)
+
+    # step1
+    xy_b_e1, desc_b_e1 = sift(img_b, **STEP1)
+    m_e1 = ratio_test_match(desc0_e, desc_b_e1)
+    if len(m_e1) > 0:
+        ok_e1 = correct_matches(xy0_e, xy_b_e1, m_e1, T)
+        n_ok_e1, prec_e1 = int(ok_e1.sum()), float(ok_e1.mean())
+    else:
+        n_ok_e1, prec_e1 = 0, 0.0
+    n_m_e1 = len(m_e1)
+
+    lines.append(
+        f"  {cname:<12}  {n_m_bl:>9}  {n_ok_bl:>9}  {prec_bl:>9.1%}"
+        f"  {n_m_e1:>10}  {n_ok_e1:>10}  {prec_e1:>10.1%}"
+    )
+    print(f"  {cname:<12}: base={prec_bl:.1%}({n_ok_bl}/{n_m_bl})  "
+          f"step1={prec_e1:.1%}({n_ok_e1}/{n_m_e1})")
+    csv_rows.append(('베이스라인', cname, len(xy0_b), n_m_bl, n_ok_bl, prec_bl))
+    csv_rows.append(('step1_edge', cname, len(xy0_e), n_m_e1, n_ok_e1, prec_e1))
+
+lines.append("")
+csv_path = os.path.join(OUT_DIR, 'step1_matches.csv')
+with open(csv_path, 'w', newline='', encoding='utf-8') as f:
+    wr = csv.writer(f)
+    wr.writerow(['version', 'condition', 'kps_a', 'matches', 'correct', 'precision'])
+    for r in csv_rows:
+        wr.writerow(list(r[:-1]) + [f"{r[-1]:.4f}"])
+
+# ── [2] 방향 애매함 (step1) ───────────────────────────────────────────────────
+print("\n[2] 방향 히스토그램 계산 중...")
+ambig_b, tot_b, amb_b = _ambiguous_ratio(gray0, xy0_b, sig0_b)
+ambig_e, tot_e, amb_e = _ambiguous_ratio(gray0, xy0_e, sig0_e)
+lines += [
+    "[2] 방향이 애매한 점 비율 (frame0, 2번째 봉우리 >=80%)",
+    f"  baseline : kp={tot_b}개  애매={amb_b}개 ({ambig_b:.1%})",
+    f"  step1    : kp={tot_e}개  애매={amb_e}개 ({ambig_e:.1%})",
+    "",
+]
+print(f"  baseline: {amb_b}/{tot_b} = {ambig_b:.1%}")
+print(f"  step1  : {amb_e}/{tot_e} = {ambig_e:.1%}")
+
+# ── [1] 방향 추정 정확도 (회전본, step1) ─────────────────────────────────────
+print("\n[1] 방향 추정 정확도 (회전본 쌍, step1)")
+lines += ["[1] 방향 추정 정확도 (회전본 쌍, step1 기준)",
+          f"  {'각도':>5}  {'재검출쌍':>6}  {'±10°비율':>8}  {'중앙오차':>8}  {'desc거리평균':>12}"]
+
+for deg in (15, 30, 90):
+    img_rot, T = rotated_copy(gray0, deg)
+    xy_r, desc_r, ang_r, sig_r = _run_pipeline(img_rot, edge_kps=True)
+    ia, ib = _find_reproj_pairs(xy0_e, sig0_e, xy_r, sig_r, T, pos_tol=2.0, scale_tol=0.5)
+    if len(ia) == 0:
+        lines.append(f"  {deg:>4}°  재검출 쌍 없음")
+        continue
+    diff  = (ang_r[ib] - ang0_e[ia]) % (2 * np.pi)
+    exp_r = np.deg2rad(deg)
+    err1  = np.abs(((diff - exp_r) + np.pi) % (2*np.pi) - np.pi)
+    err2  = np.abs(((diff + exp_r) + np.pi) % (2*np.pi) - np.pi)
+    errs  = np.minimum(err1, err2)
+    pct10   = float((np.rad2deg(errs) < 10).mean())
+    med_err = float(np.rad2deg(np.median(errs)))
+    desc_dists = np.linalg.norm(desc0_e[ia].astype(np.float64)
+                                - desc_r[ib].astype(np.float64), axis=1)
+    desc_avg = float(desc_dists.mean())
+    lines.append(f"  {deg:>4}°  {len(ia):>6}쌍  {pct10:>8.1%}  {med_err:>7.1f}°  {desc_avg:>12.3f}")
+    print(f"  [{deg}°] 쌍={len(ia)}, ±10°={pct10:.1%}, 중앙오차={med_err:.1f}°, desc거리={desc_avg:.3f}")
+
+lines.append("")
+
+# ── frame0 quality 정보 (baseline 필터 없이 헤시안 비율 전체) ─────────────────
+print("\n  frame0 quality 정보 계산 중...")
+xy_q0, dv0, hr0 = _quality_info(gray0)
+qd0_b, qh0_b = _lookup_quality(xy0_b, xy_q0, dv0, hr0)
+qd0_e, qh0_e = _lookup_quality(xy0_e, xy_q0, dv0, hr0)
+
+# ── [3] 축소본 오답의 성격 (1.5/2/3×) ────────────────────────────────────────
+print("\n[3] 축소본 오답의 성격 (1.5/2/3×)")
+lines += [f"[3] 축소본 오답의 성격 (엣지: 헤시안비율>{EDGE_RATIO:.1f})",
+          f"  {'배율':>4}  {'버전':>8}  {'매칭':>5}  {'정답':>5}  {'오답':>5}  "
+          f"{'정답_엣지':>9}  {'오답_엣지':>9}"]
+
+def q_ratio(hess_v, mask):
+    m = mask & ~np.isnan(hess_v)
+    if m.sum() == 0:
+        return np.nan
+    return (hess_v[m] > EDGE_RATIO).mean()
+
+for factor in (1.5, 2.0, 3.0):
+    img_ds, T = downscaled_copy(gray0, factor)
+    for label, xy0_v, desc0_v, qh0_v, flags in [
+        ("baseline", xy0_b, desc0_b, qh0_b, BASELINE),
+        ("step1   ", xy0_e, desc0_e, qh0_e, STEP1),
+    ]:
+        xy_ds, desc_ds = sift(img_ds, **flags)
+        matches = ratio_test_match(desc0_v, desc_ds)
+        if len(matches) == 0:
+            lines.append(f"  {factor:.1f}x  {label}  매칭 없음")
+            continue
+        ok = correct_matches(xy0_v, xy_ds, matches, T, tol=2.0)
+        src_idx  = matches[:, 0]
+        hess_src = qh0_v[src_idx]
+        ed_ok = q_ratio(hess_src, ok)
+        ed_ng = q_ratio(hess_src, ~ok)
+        lines.append(
+            f"  {factor:.1f}x  {label}  {len(matches):>5}  {ok.sum():>5}  {(~ok).sum():>5}  "
+            f"  {ed_ok:>8.1%}  {ed_ng:>8.1%}"
+        )
+        print(f"  [{factor:.1f}x {label}] 매칭={len(matches)}, 정답={ok.sum()}, 오답={(~ok).sum()} "
+              f"| 정답_엣지={ed_ok:.1%} 오답_엣지={ed_ng:.1%}")
+
+lines.append("")
+
+# ── [4] 축소본 디스크립터 안정성 (step1) ─────────────────────────────────────
+print("\n[4] 축소본 디스크립터 안정성 (step1)")
+lines += ["[4] 축소본 디스크립터 안정성 (재검출 쌍, pos_tol=2px, scale_tol=0.5)",
+          "    (step1 기준 — edge_kps=True 적용 후 재검출 쌍)",
+          f"  {'배율':>4}  {'쌍':>5}  {'true평균':>8}  {'true중앙':>8}  "
+          f"{'wrong평균':>9}  {'wrong중앙':>9}  {'ratio평균':>9}  {'ratio<0.75':>10}"]
+
+wrong_dist_data = {}
+for factor in (1.5, 2.0, 3.0):
+    img_ds, T = downscaled_copy(gray0, factor)
+    xy_ds, desc_ds, _, sig_ds = _run_pipeline(img_ds, edge_kps=True)
+    ia, ib = _find_reproj_pairs(xy0_e, sig0_e, xy_ds, sig_ds, T, pos_tol=2.0, scale_tol=0.5)
+    if len(ia) == 0:
+        lines.append(f"  {factor:.1f}x  재검출 쌍 없음")
+        continue
+    true_dists = np.linalg.norm(
+        desc0_e[ia].astype(np.float64) - desc_ds[ib].astype(np.float64), axis=1)
+    ph   = np.c_[xy0_e[ia], np.ones(len(ia))] @ T.T
+    proj = ph[:, :2] / ph[:, 2:3]
+    wrong_dists = []
+    for k, i in enumerate(ia):
+        all_d = np.linalg.norm(xy_ds - proj[k], axis=1)
+        all_d[ib[k]] = np.inf
+        nn_j = int(np.argmin(all_d))
+        wd = np.linalg.norm(desc0_e[i].astype(np.float64)
+                            - desc_ds[nn_j].astype(np.float64))
+        wrong_dists.append(wd)
+    wrong_dists = np.array(wrong_dists)
+    ratio = true_dists / (wrong_dists + 1e-12)
+    r75   = float((ratio < 0.75).mean())
+    wrong_dist_data[factor] = wrong_dists
+
+    lines.append(
+        f"  {factor:.1f}x  {len(ia):>5}쌍  "
+        f"{true_dists.mean():>8.3f}  {np.median(true_dists):>8.3f}  "
+        f"{wrong_dists.mean():>9.3f}  {np.median(wrong_dists):>9.3f}  "
+        f"{ratio.mean():>9.3f}  {r75:>10.1%}"
+    )
+    print(f"  [{factor:.1f}x] 쌍={len(ia)}, true avg={true_dists.mean():.3f}, "
+          f"wrong avg={wrong_dists.mean():.3f}, ratio<0.75={r75:.1%}")
+
+lines.append("")
+lines.append("  [4b] nearest-wrong descriptor 거리 분포 (재검출 쌍, step1 기준)")
+lines.append(f"  {'배율':>4}  {'<0.5':>6}  {'0.5-0.75':>8}  {'0.75-1.0':>8}  {'1.0-1.5':>7}  {'>1.5':>5}")
+for factor in (1.5, 2.0, 3.0):
+    if factor not in wrong_dist_data:
+        continue
+    wd = wrong_dist_data[factor]
+    b = [
+        (wd < 0.5).mean(),
+        ((wd >= 0.5) & (wd < 0.75)).mean(),
+        ((wd >= 0.75) & (wd < 1.0)).mean(),
+        ((wd >= 1.0) & (wd < 1.5)).mean(),
+        (wd >= 1.5).mean(),
+    ]
+    lines.append(f"  {factor:.1f}x  {b[0]:>6.1%}  {b[1]:>8.1%}  {b[2]:>8.1%}  {b[3]:>7.1%}  {b[4]:>5.1%}")
+
+lines.append("")
+
+# ── [scale] sigma_b/sigma_a 분포 (step1) ─────────────────────────────────────
+print("\n[scale] sigma 비율 분포 조사 (step1)")
+lines += ["[scale] 재검출 쌍의 sigma_b/sigma_a 분포 (scale_tol=2.0, 위치만 필터)",
+          "  (step1: edge_kps=True 적용 후 재검출 쌍)",
+          f"  {'배율':>4}  {'쌍':>5}  {'기댓값':>6}  {'평균':>6}  {'중앙':>6}  {'std':>5}  "
+          f"{'<기댓-10%':>10}  {'기댓±10%':>9}  {'>기댓+10%':>10}"]
+
+DISCRETE_SIGMAS = sorted(set(
+    1.6 * (2.0 ** (s / N_SC)) * (2 ** oi)
+    for oi in range(N_OCT)
+    for s in range(1, N_SC + 1)
+))
+lines.append(f"  (n_oct={N_OCT}, n_sc={N_SC}, sigma0={SIG0}의 이산 sigma 집합: "
+             f"{', '.join(f'{v:.2f}' for v in DISCRETE_SIGMAS[:8])} ...)")
+
+for factor in (1.5, 2.0, 3.0):
+    img_ds, T = downscaled_copy(gray0, factor)
+    xy_ds, desc_ds, _, sig_ds = _run_pipeline(img_ds, edge_kps=True)
+    ia, ib = _find_reproj_pairs(xy0_e, sig0_e, xy_ds, sig_ds, T,
+                                 pos_tol=2.0, scale_tol=2.0)
+    if len(ia) == 0:
+        lines.append(f"  {factor:.1f}x  쌍 없음")
+        continue
+
+    ratios   = sig_ds[ib] / sig0_e[ia]
+    expected = 1.0 / factor
+    band     = 0.1 * expected
+
+    lo  = (ratios < expected - band).mean()
+    mid = ((ratios >= expected - band) & (ratios <= expected + band)).mean()
+    hi  = (ratios > expected + band).mean()
+
+    lines.append(
+        f"  {factor:.1f}x  {len(ia):>5}쌍  {expected:>6.3f}  {ratios.mean():>6.3f}  "
+        f"{np.median(ratios):>6.3f}  {ratios.std():>5.3f}  "
+        f"{lo:>10.1%}  {mid:>9.1%}  {hi:>10.1%}"
+    )
+    print(f"  [{factor:.1f}x] 쌍={len(ia)}, 기댓={expected:.3f}, "
+          f"mean={ratios.mean():.3f}, std={ratios.std():.3f}, ±10%={mid:.1%}")
+
+    unique_r, counts = np.unique(np.round(ratios, 3), return_counts=True)
+    top_idx = np.argsort(-counts)[:8]
+    top_str = "  ".join(f"{unique_r[i]:.3f}({counts[i]})" for i in top_idx)
+    lines.append(f"       주요 비율값: {top_str}")
+
+lines.append("")
+
+# ── 저장 ─────────────────────────────────────────────────────────────────────
+txt_path = os.path.join(OUT_DIR, 'diag.txt')
+out = "\n".join(lines)
+print("\n" + "=" * 70)
+print(out)
+with open(txt_path, 'w', encoding='utf-8') as f:
+    f.write(out + "\n")
+print(f"\n저장: {txt_path}")
+print(f"저장: {csv_path}")

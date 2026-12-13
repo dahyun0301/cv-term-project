@@ -155,3 +155,32 @@
 **kept / changed / why**: *(학생 작성)*
 
 **errors found**: *(학생 작성)*
+
+---
+
+## 2026-12-13 — contrast_kps 출처 수정, scale 해석 추가, E1b step1(edge_kps) 실행
+
+**요청**:
+1. `contrast_kps` 레이블 "강의" → "과제 2.2절 필수(슬라이드 밖)"로 수정 (CLAUDE.md 반영)
+2. `diag.txt` scale 해석 추가 — 0.660(63.7%)은 사실상 정확, 문제는 0.758(227쌍=26%)
+3. dev_log에 E1b step1(edge_kps) 예측 추가 후 커밋 (실험 전)
+4. E1b step1 실행: `edge_kps=True` 추가, 나머지 baseline 그대로
+5. ai_log 갱신
+
+**생성·수정된 파일**:
+- `CLAUDE.md` — `contrast_kps` 출처 레이블 수정
+- `results/E1b/stepwise/step0_baseline/diag.txt` — [scale 해석] 추가
+- `logs/dev_log.md` — E1b 1단계 edge_kps 예측 추가
+- `experiments/diag_step1_edge.py` — step1 평가 스크립트 (신규)
+- `results/E1b/stepwise/step1_edge/diag.txt` — step1 진단 결과
+- `results/E1b/stepwise/step1_edge/step1_matches.csv` — 매칭 수치
+
+**step1 주요 결과** (baseline→step1):
+- 1.5×: 56.2% → 91.9% (+35.7%p), kp 1515→461 (70% 감소)
+- 2.0×: 76.1% → 96.2% (+20.1%p)
+- 3.0×: 23.2% → 100.0% (+76.8%p)
+- 30°: 74.0% → 96.6% (+22.6%p)
+
+**kept / changed / why**: *(학생 작성)*
+
+**errors found**: *(학생 작성)*

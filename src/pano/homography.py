@@ -4,36 +4,81 @@ import numpy as np
 
 def normalize_points(pts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """
-    이소트로픽 정규화.
+    이소트로픽 정규화 (Hartley 1997).
+
+    목적: DLT 행렬 A의 조건수를 줄여 수치 안정성 확보.
+    방법: 무게중심 → 원점 이동, 평균 거리 → √2 스케일링.
 
     Returns
     -------
     pts_n : (N, 2) float64  — 정규화된 점
-    T     : (3, 3) float64  — 정규화 변환 행렬
+    T     : (3, 3) float64  — 정규화 변환 행렬  (pts_n = (T @ [pts|1].T).T[:,:2])
     """
-    raise NotImplementedError
+    pts = np.asarray(pts, dtype=np.float64)
+    centroid = pts.mean(axis=0)                        # 무게중심
+    shifted  = pts - centroid
+    mean_dist = np.linalg.norm(shifted, axis=1).mean() + 1e-12
+    scale = np.sqrt(2.0) / mean_dist                   # 평균 거리를 √2로
+    T = np.array([[scale,     0, -scale * centroid[0]],
+                  [    0, scale, -scale * centroid[1]],
+                  [    0,     0,                  1.0]])
+    pts_n = (T @ np.c_[pts, np.ones(len(pts))].T).T[:, :2]
+    return pts_n, T
 
 
 def dlt(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
     """
     Direct Linear Transform 으로 호모그래피 추정 (최소 4점, 정규화 포함).
 
+    각 대응점 (x,y) → (x',y') 에서 2개의 선형 방정식:
+      [-x -y -1  0  0  0  x'x x'y x'] h = 0
+      [ 0  0  0 -x -y -1  y'x y'y y'] h = 0
+    2N×9 행렬 A를 쌓아 SVD → 최소 특이값의 우 특이벡터 h = H.ravel().
+
+    정규화(normalize_points)를 먼저 적용해 수치 안정성을 높인다.
+
     Returns
     -------
     H : (3, 3) float64  — src → dst 호모그래피 (H[2,2] == 1 로 정규화)
     """
-    raise NotImplementedError
+    src = np.asarray(src, dtype=np.float64)
+    dst = np.asarray(dst, dtype=np.float64)
+    assert len(src) >= 4, "DLT 최소 4개 대응점 필요"
+
+    src_n, T_s = normalize_points(src)
+    dst_n, T_d = normalize_points(dst)
+
+    N = len(src_n)
+    A = np.zeros((2 * N, 9))
+    for i, ((xs, ys), (xd, yd)) in enumerate(zip(src_n, dst_n)):
+        A[2*i]   = [-xs, -ys, -1,   0,   0,  0, xd*xs, xd*ys, xd]
+        A[2*i+1] = [  0,   0,  0, -xs, -ys, -1, yd*xs, yd*ys, yd]
+
+    # SVD: h는 A의 영공간 → 가장 작은 특이값의 우 특이벡터
+    _, _, Vt = np.linalg.svd(A)
+    H_n = Vt[-1].reshape(3, 3)
+
+    # 역정규화: H = T_d^{-1} @ H_n @ T_s
+    H = np.linalg.inv(T_d) @ H_n @ T_s
+    H /= H[2, 2]   # H[2,2] = 1 로 정규화 (스케일 모호성 제거)
+    return H
 
 
 def reproj_error(H: np.ndarray, src: np.ndarray, dst: np.ndarray) -> np.ndarray:
     """
     각 대응점의 재투영 오차(픽셀 거리) 반환.
 
+    H @ [x,y,1]^T → 동차 좌표 → 비동차로 변환 후 dst와 비교.
+
     Returns
     -------
     errors : (N,) float64
     """
-    raise NotImplementedError
+    src = np.asarray(src, dtype=np.float64)
+    dst = np.asarray(dst, dtype=np.float64)
+    h = np.c_[src, np.ones(len(src))] @ H.T   # (N, 3)
+    proj = h[:, :2] / h[:, 2:3]               # 비동차 변환
+    return np.linalg.norm(proj - dst, axis=1)
 
 
 def ransac(

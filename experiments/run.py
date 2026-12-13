@@ -1,7 +1,7 @@
 # experiments/run.py — 실험 실행 엔트리포인트
 # 사용법: python experiments/run.py --exp E1a
 #          python experiments/run.py --exp E1b
-import argparse, csv, os, sys
+import argparse, csv, json, os, sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
@@ -45,13 +45,44 @@ def save_matches_img(gray_a, gray_b, xy_a, xy_b, matches, path, label=""):
     cv2.imwrite(path, canvas)
 
 
+CHECKPOINTS_PATH = os.path.join(os.path.dirname(__file__), '..', 'data', 'checkpoints.json')
+# 체크포인트 기반 채점 허용 오차:
+#   클릭 오차 ~1-2px + DLT 잔차 ~1px → 합산 ~3px → 여유 포함 4px
+CHECKPOINT_TOL = 4.0
+
+
+def load_checkpoint_H(pair_key):
+    """
+    checkpoints.json에서 대응점을 읽어 NumPy DLT로 H 계산.
+
+    Returns (H, tol) or (None, None)
+    H  : (3,3) float64 — src→dst 호모그래피
+    tol: float — 채점 허용 오차 (px)
+    """
+    if not os.path.exists(CHECKPOINTS_PATH):
+        return None, None
+    with open(CHECKPOINTS_PATH, 'r', encoding='utf-8') as f:
+        ckpt = json.load(f)
+    if pair_key not in ckpt:
+        return None, None
+
+    corr = np.array(ckpt[pair_key], dtype=np.float64)  # (N, 4)
+    pts_src = corr[:, :2]   # (x, y) 앞 프레임
+    pts_dst = corr[:, 2:]   # (x', y') 뒤 프레임
+
+    from src.pano.homography import dlt, reproj_error
+    H = dlt(pts_src, pts_dst)
+    errs = reproj_error(H, pts_src, pts_dst)
+    print(f"  체크포인트 H [{pair_key}]: {len(corr)}점 DLT  "
+          f"재투영 오차 평균={errs.mean():.2f}px 최대={errs.max():.2f}px")
+    return H, CHECKPOINT_TOL
+
+
 def get_reference_H(gray_a, gray_b):
     """
     OpenCV SIFT + findHomography로 인접 프레임의 참조 변환 추정.
 
-    실제 호모그래피를 모르는 인접 프레임 쌍 평가를 위해
-    OpenCV SIFT(참고용)로 충분히 많은 대응점을 먼저 구한 뒤
-    RANSAC으로 이상치를 제거하여 H를 추정한다.
+    checkpoints.json이 없을 때만 사용하는 fallback.
     (cv2.findHomography, cv2.BFMatcher는 experiments/에서 허용)
     """
     sift_cv = cv2.SIFT_create()
@@ -70,8 +101,8 @@ def get_reference_H(gray_a, gray_b):
     return H
 
 
-def eval_pair(xy_a, desc_a, xy_b, desc_b, T, ratio=0.75):
-    """매칭 → 정답 개수·precision 반환."""
+def eval_pair(xy_a, desc_a, xy_b, desc_b, T, ratio=0.75, tol=2.0):
+    """매칭 → 정답 개수·precision 반환. tol: correct_matches 허용 오차(px)."""
     from src.pano.match import ratio_test_match
     tools_dir = os.path.join(os.path.dirname(__file__), '..', 'tools')
     if tools_dir not in sys.path:
@@ -80,7 +111,7 @@ def eval_pair(xy_a, desc_a, xy_b, desc_b, T, ratio=0.75):
     matches = ratio_test_match(desc_a, desc_b, ratio)
     if len(matches) == 0 or T is None:
         return matches, 0, 0, 0.0
-    ok = correct_matches(xy_a, xy_b, matches, T)
+    ok = correct_matches(xy_a, xy_b, matches, T, tol=tol)
     return matches, len(matches), int(ok.sum()), float(ok.mean())
 
 
@@ -119,25 +150,35 @@ def run_e1a():
     rows = []
 
     # ─ 인접 프레임 (frame0 ↔ frame1) ─
-    print("E1a: 인접 프레임 쌍 (참조 H: OpenCV SIFT+findHomography)...")
-    H_ref = get_reference_H(gray0, gray1)
-    if H_ref is None:
-        print("  경고: 인접 프레임 참조 H 추정 실패.")
+    # 우선순위: ① checkpoints.json DLT H (tol=4px) → ② OpenCV SIFT fallback (tol=2px)
+    H_01, tol_01 = load_checkpoint_H('0-1')
+    if H_01 is not None:
+        h_source = "체크포인트 DLT"
+    else:
+        print("  checkpoints.json '0-1' 없음 → OpenCV SIFT fallback 사용")
+        H_01 = get_reference_H(gray0, gray1)
+        tol_01 = 2.0
+        h_source = "OpenCV SIFT+findHomography*"
+        if H_01 is None:
+            print("  경고: 인접 프레임 참조 H 추정 실패.")
+            tol_01 = 2.0
 
     xy1_sift, d1_sift = sift(gray1, **sift_flags)
     xy1_harr, d1_harr = harris_sift(gray1, **desc_flags)
 
+    pair_label = f"frame0↔frame1 ({h_source})"
     for det_name, xy_a, desc_a, xy_b, desc_b in [
         ("SIFT",   xy0_sift, d0_sift, xy1_sift, d1_sift),
         ("Harris", xy0_harr, d0_harr, xy1_harr, d1_harr),
     ]:
-        matches, n_m, n_ok, prec = eval_pair(xy_a, desc_a, xy_b, desc_b, H_ref)
-        rows.append(("frame0↔frame1*", det_name, len(xy_a), len(xy_b), n_m, n_ok, prec))
+        matches, n_m, n_ok, prec = eval_pair(
+            xy_a, desc_a, xy_b, desc_b, H_01, tol=tol_01)
+        rows.append((pair_label, det_name, len(xy_a), len(xy_b), n_m, n_ok, prec))
         img_path = os.path.join(out_dir, f"matches_adj_{det_name.lower()}.jpg")
         save_matches_img(gray0, gray1, xy_a, xy_b, matches, img_path,
                          f"adj {det_name}")
         print(f"  {det_name:6s}: kps_b={len(xy_b):4d}  매칭={n_m:4d}  "
-              f"정답={n_ok:4d}  precision={prec:.1%}")
+              f"정답={n_ok:4d}  precision={prec:.1%}  (tol={tol_01:.0f}px)")
 
     # ─ 다운스케일 쌍 ─
     for factor in (1.5, 2.0, 3.0):
@@ -164,7 +205,8 @@ def run_e1a():
     # ─ 결과 저장 ─
     summary_lines = [
         "=== E1a: Harris vs SIFT 검출기 (기술자: 최종 버전 플래그 ①~⑥) ===",
-        "* 인접 프레임 T: OpenCV SIFT+findHomography 추정값 (참고용)",
+        f"  인접 프레임 T 출처: {h_source}  (tol={tol_01:.0f}px)",
+        "  다운스케일 T: test_pairs.downscaled_copy 정확한 행렬 (tol=2px)",
         "",
         f"{'쌍':<20} {'검출기':<8} {'kps_a':>6} {'kps_b':>6} "
         f"{'매칭':>6} {'정답':>6} {'precision':>10}",

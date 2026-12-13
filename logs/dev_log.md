@@ -353,3 +353,14 @@ Harris: `harris_sigma=1.0, k=0.05, thresh=1e-6, nms=5, desc_sigma=1.5` / `ratio=
 - `run.py` 단계별 목록에 `+⑤c ori_parabola` 단계 추가 (s3), 이후 단계 번호 한 칸씩 뒤로
 
 **효과**: 코드 동작 변경 없음. 이후 multi_ori와 ori_parabola를 각각 단독 실험 가능.
+
+---
+
+## 2026-12-13 gradient 버그 수정 후 E1b 재실행 계획 (실행 전)
+버그: orientation histogram과 descriptor의 gradient를 key point scale의 blurred 이미지가 아니라 원본 이미지에서 계산하고 있었다. 강의 슬라이드의 "window at the selected scale"과 맞지 않으므로 수정하고, SIFT 전체를 강의·과제 2.2절과 대조한 뒤 baseline부터 다시 실행한다. 이전 결과는 results/E1b/exploratory/gradient_bug/에 보관한다.
+step1~3의 예측은 이전에 커밋한 내용을 그대로 사용한다. 예측의 논리는 버그와 무관하지만, 근거 숫자는 새 baseline 진단으로 다시 확인한다.
+각 step을 넣는 조건 (미리 정함):
+- step1 edge_kps: 새 baseline의 downscale pair에서 오답 key point의 edge 비율이 정답의 2배 이상일 때
+- step2 subpixel: step1 이후 1.5× 또는 3×의 scale 비율 ±10% 안 비율이 2×보다 낮거나, 1.5× precision이 2×보다 낮을 때
+- step3 ori_gauss: step2 이후 ambiguous orientation 비율이 30% 이상일 때
+조건이 맞지 않으면 해당 step은 넣지 않고 멈춘다.

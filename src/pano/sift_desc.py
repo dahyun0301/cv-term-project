@@ -85,10 +85,15 @@ def _assign_oris_multi(
         rr = np.arange(r0, r1) - ri
         cc = np.arange(c0, c1) - ci
         RR, CC = np.meshgrid(rr, cc, indexing='ij')
-        # 가우시안 가중: 중심에 가까울수록 더 강하게 반영 (방향 추정용, 항상 적용)
-        gauss_w = np.exp(-(RR ** 2 + CC ** 2) / (2 * weight_sigma ** 2))
 
-        weighted = patch_mag * gauss_w
+        if multi_ori:
+            # ⑤ Lowe 2004 §5: Gaussian 가중 (강의 미포함)
+            gauss_w  = np.exp(-(RR ** 2 + CC ** 2) / (2 * weight_sigma ** 2))
+            weighted = patch_mag * gauss_w
+        else:
+            # 강의 버전: 단순 히스토그램, Gaussian 가중 없음
+            weighted = patch_mag
+
         a = patch_ang % (2 * np.pi)
         hist = np.zeros(n_bins)
         bin_idx = (a / bin_w).astype(int) % n_bins

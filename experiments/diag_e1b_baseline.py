@@ -160,13 +160,10 @@ def _ambiguous_ratio(gray, xy_det, sig_det):
         c0 = max(ci-r, 0); c1 = min(ci+r+1, W)
         if r1 <= r0 or c1 <= c0:
             continue
-        rr = np.arange(r0, r1) - ri
-        cc = np.arange(c0, c1) - ci
-        RR, CC = np.meshgrid(rr, cc, indexing='ij')
-        gw = np.exp(-(RR**2 + CC**2) / (2*ws**2))
-        a  = ang_img[r0:r1, c0:c1] % (2*np.pi)
+        a    = ang_img[r0:r1, c0:c1] % (2*np.pi)
         hist = np.zeros(n_bins)
-        np.add.at(hist, (a / bin_w).astype(int) % n_bins, mag_img[r0:r1, c0:c1] * gw)
+        # 강의 버전: Gaussian 가중 없음
+        np.add.at(hist, (a / bin_w).astype(int) % n_bins, mag_img[r0:r1, c0:c1])
         pk = hist.max()
         if pk == 0:
             continue

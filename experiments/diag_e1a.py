@@ -20,7 +20,7 @@ OUT_DIR   = os.path.join(ROOT, 'results', 'debug')
 os.makedirs(OUT_DIR, exist_ok=True)
 
 SIFT_FLAGS = dict(rotate_grid=True, contrast_kps=True, subpixel=True, edge_kps=True,
-                  trilinear=True, multi_ori=True, clip_desc=True)
+                  ori_gauss=True, trilinear=True, multi_ori=True, clip_desc=True)
 CKPT_TOL = 4.0
 
 

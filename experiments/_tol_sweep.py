@@ -41,7 +41,7 @@ print(f"  평균={loo8.mean():.2f}px  최대={loo8.max():.2f}px")
 # ── [2] tol sweep ─────────────────────────────────────────────────────────────
 print()
 SIFT_F = dict(rotate_grid=True, contrast_kps=True, subpixel=True, edge_kps=True,
-              trilinear=True, multi_ori=True, clip_desc=True)
+              ori_gauss=True, trilinear=True, multi_ori=True, clip_desc=True)
 DESC_F = dict(rotate_grid=True, trilinear=True, multi_ori=True, clip_desc=True)
 
 g0 = cv2.imread(os.path.join(ROOT, 'data', 'frames', 'set1_take4', 'frame_000.jpg'), 0)

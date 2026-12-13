@@ -38,6 +38,7 @@ def _assign_oris_multi(
     xy: np.ndarray,
     sigmas: np.ndarray,
     multi_ori: bool = False,
+    ori_gauss: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     per-keypoint sigma를 사용한 방향 할당.
@@ -46,8 +47,10 @@ def _assign_oris_multi(
     36-bin 히스토그램에서 주 방향을 결정한다.
 
     플래그:
+      ori_gauss=False (강의 버전): 단순 magnitude 히스토그램
+      ori_gauss=True  ⑤a Lowe 2004 §5: Gaussian 가중 (sigma=1.5×kp_sigma)
       multi_ori=False (강의 버전): argmax 하나, 그 bin 중심 각도
-      multi_ori=True  ⑤ Lowe 2004 §5: 최대값의 80% 이상 모든 피크 → 복수 키포인트,
+      multi_ori=True  ⑤b Lowe 2004 §5: 최대값의 80% 이상 모든 피크 → 복수 키포인트,
                        파라볼라 보간으로 bin 중심보다 정확한 각도 추정
 
     스케일 불변성: sigma가 클수록 더 넓은 창 → 같은 물리적 영역을 포함.
@@ -86,12 +89,12 @@ def _assign_oris_multi(
         cc = np.arange(c0, c1) - ci
         RR, CC = np.meshgrid(rr, cc, indexing='ij')
 
-        if multi_ori:
-            # ⑤ Lowe 2004 §5: Gaussian 가중 (강의 미포함)
+        if ori_gauss:
+            # ⑤a Lowe 2004 §5: Gaussian 가중 (강의 미포함)
             gauss_w  = np.exp(-(RR ** 2 + CC ** 2) / (2 * weight_sigma ** 2))
             weighted = patch_mag * gauss_w
         else:
-            # 강의 버전: 단순 히스토그램, Gaussian 가중 없음
+            # 강의 버전: 단순 magnitude 히스토그램, Gaussian 가중 없음
             weighted = patch_mag
 
         a = patch_ang % (2 * np.pi)
@@ -291,6 +294,7 @@ def harris_sift(
     harris_nms: int = 5,
     desc_sigma: float = 1.5,
     rotate_grid: bool = False,
+    ori_gauss: bool = False,
     trilinear: bool = False,
     multi_ori: bool = False,
     clip_desc: bool = False,
@@ -313,7 +317,7 @@ def harris_sift(
 
     sigmas = np.full(len(xy_h), desc_sigma)
     xy_ori, angles_ori, sigmas_ori = _assign_oris_multi(
-        img, xy_h, sigmas, multi_ori=multi_ori)
+        img, xy_h, sigmas, multi_ori=multi_ori, ori_gauss=ori_gauss)
 
     if len(xy_ori) == 0:
         return np.zeros((0, 2), np.float64), np.zeros((0, 128), np.float32)
@@ -332,8 +336,9 @@ def sift(
     # ── 논문 추가 플래그 (Lowe 2004 등, 강의 미포함) ─────────────────────────
     subpixel: bool = False,      # ② Brown & Lowe 2002: 서브픽셀·서브스케일 보정
     edge_kps: bool = False,      # ③ Lowe 2004 §4: 헤시안 비율로 엣지 키포인트 제거
+    ori_gauss: bool = False,     # ⑤a Lowe 2004 §5: 방향 히스토그램 Gaussian 가중
     trilinear: bool = False,     # ④ Lowe 2004 §6.1: 쌍선형 보간 + 가우시안 가중
-    multi_ori: bool = False,     # ⑤ Lowe 2004 §5: 복수 방향 + 파라볼라 피크 보간
+    multi_ori: bool = False,     # ⑤b Lowe 2004 §5: 복수 방향 + 파라볼라 피크 보간
     clip_desc: bool = False,     # ⑥ Lowe 2004 §6.1: 기술자 0.2 clip 후 재정규화
     upsample: bool = False,      # ⑦ Lowe 2004 §3.3: 첫 옥타브를 2× 업샘플링
     n_octaves: int = 4,
@@ -376,7 +381,7 @@ def sift(
 
     # 방향 할당 (원본 gray 사용)
     xy_ori, angles_ori, sigmas_ori = _assign_oris_multi(
-        gray, xy_det, sigmas, multi_ori=multi_ori)
+        gray, xy_det, sigmas, multi_ori=multi_ori, ori_gauss=ori_gauss)
 
     if len(xy_ori) == 0:
         return np.zeros((0, 2), np.float64), np.zeros((0, 128), np.float32)

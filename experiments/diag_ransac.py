@@ -21,7 +21,7 @@ CKPT_PATH  = os.path.join(os.path.dirname(__file__), '..', 'data', 'checkpoints.
 OUT_DIR    = os.path.join(os.path.dirname(__file__), '..', 'results', 'debug')
 
 SIFT_FLAGS = dict(rotate_grid=True, contrast_kps=True, subpixel=True, edge_kps=True,
-                  trilinear=True, multi_ori=True, clip_desc=True)
+                  ori_gauss=True, trilinear=True, multi_ori=True, clip_desc=True)
 
 TAU     = 3.0    # RANSAC 인라이어 판정 임계값 (px)
 N_ITER  = 500

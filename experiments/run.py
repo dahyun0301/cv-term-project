@@ -708,6 +708,7 @@ def run_e3():
     변수1: normalize (False=강의 기준, True=Hartley 1997 정규화)
     변수2: refit    (False=강의 기준/best 4점 sample H, True=inlier 전체 재추정)
     지표: 체크포인트 대응점 재투영 오차 (mean / max px)
+    checkpoints.json 5점만 사용 (dense 사용 금지)
 
     ransac()의 normalize, refit은 기본값에 의존하지 않고 항상 명시적으로 전달.
     """
@@ -719,8 +720,7 @@ def run_e3():
     os.makedirs(out_dir, exist_ok=True)
 
     # 체크포인트 대응점 로드 (SIFT 매칭과 완전히 독립된 GT)
-    ckpt_path = DENSE_CHECKPOINTS_PATH if os.path.exists(DENSE_CHECKPOINTS_PATH) \
-                else CHECKPOINTS_PATH
+    ckpt_path = CHECKPOINTS_PATH  # E3 평가는 checkpoints.json 5점만 사용
     with open(ckpt_path, encoding='utf-8') as f:
         ckpt_data = json.load(f)
     corr     = np.array(ckpt_data['0-1'], dtype=np.float64)
@@ -868,10 +868,11 @@ def run_e4():
 
 def run_e5():
     """
-    E5: 왜핑 방식 비교.
-    변수1: forward_warp vs inverse_warp
-    변수2: nearest vs bilinear
-    출력: 왜핑 이미지 4장 + 홀(mask False) 픽셀 비율 표
+    E5: 왜핑 방식 2x2 비교.
+    변수1: inverse / forward
+    변수2: nearest / bilinear
+    지표: hole 수, hole 비율; 그림: 왜핑 이미지 4장 + hole 위치 그림 4장
+    forward bilinear = bilinear splatting (4칸 가중 분배)
     """
     from src.pano.warp import inverse_warp, forward_warp
 
@@ -885,30 +886,52 @@ def run_e5():
         raise RuntimeError("E5: checkpoints.json에 0-1 항목이 필요합니다.")
 
     h, w = gray0.shape
-    out_shape = (h, w * 2)   # 단순 2배 폭 캔버스 (합성 목적)
+    out_shape = (h, w)   # frame0과 같은 크기 캔버스
+
+    src_bgr = cv2.cvtColor(gray1, cv2.COLOR_GRAY2BGR)
 
     rows = []
-    for warp_fn, warp_name in [(inverse_warp, 'inverse'), (forward_warp, 'forward')]:
-        for mode in (['nearest', 'bilinear'] if warp_name == 'inverse' else [None]):
-            kw = dict(mode=mode) if mode else {}
-            tag = f"{warp_name}_{mode or ''}"
-            src_bgr = cv2.cvtColor(gray1, cv2.COLOR_GRAY2BGR)
-            if warp_name == 'inverse':
-                warped, mask = warp_fn(src_bgr, H_01, out_shape, **kw)
-            else:
-                warped, mask = warp_fn(src_bgr, H_01, out_shape)
-            hole_rate = float((~mask).mean())
-            rows.append((tag, hole_rate))
-            cv2.imwrite(os.path.join(out_dir, f"warp_{tag}.jpg"), warped)
-            print(f"  [{tag}] hole_rate={hole_rate:.1%}")
+    # 2×2 조건: (method, interp)
+    conditions = [
+        ('inverse', 'nearest'),
+        ('inverse', 'bilinear'),
+        ('forward', 'nearest'),
+        ('forward', 'bilinear'),
+    ]
+
+    for method, interp in conditions:
+        tag = f"{method}_{interp}"
+        if method == 'inverse':
+            warped, mask = inverse_warp(src_bgr, H_01, out_shape, mode=interp)
+        else:
+            warped, mask = forward_warp(src_bgr, H_01, out_shape, mode=interp)
+
+        # hole: mask가 False인 픽셀
+        hole_map   = ~mask
+        hole_count = int(hole_map.sum())
+        hole_rate  = float(hole_map.mean())
+
+        # 왜핑 이미지 저장
+        cv2.imwrite(os.path.join(out_dir, f"warp_{tag}.jpg"), warped)
+
+        # hole 위치 그림: 흑백 캔버스에 hole 픽셀을 빨간색으로 표시
+        hole_vis = cv2.cvtColor(warped, cv2.COLOR_BGR2GRAY)
+        hole_vis_bgr = cv2.cvtColor(hole_vis, cv2.COLOR_GRAY2BGR)
+        hole_vis_bgr[hole_map] = (0, 0, 255)   # BGR 빨간색
+        cv2.imwrite(os.path.join(out_dir, f"hole_{tag}.jpg"), hole_vis_bgr)
+
+        rows.append((method, interp, hole_count, hole_rate))
+        print(f"  [{tag}] hole_count={hole_count}  hole_rate={hole_rate:.1%}")
 
     csv_path = os.path.join(out_dir, 'e5_warp.csv')
     with open(csv_path, 'w', newline='', encoding='utf-8') as f:
         wr = csv.writer(f)
-        wr.writerow(['method', 'hole_rate'])
-        for r in rows:
-            wr.writerow(r)
+        wr.writerow(['method', 'interp', 'hole_count', 'hole_rate'])
+        for method, interp, hc, hr in rows:
+            wr.writerow([method, interp, hc, f"{hr:.6f}"])
     print(f"\n결과 저장: {out_dir}/")
+    print("  → 왜핑 이미지 4장 + hole 위치 그림 4장 + CSV")
+    print("  → inverse는 hole이 거의 없고, forward는 hole이 많음을 확인할 것.")
 
 
 # ── E6: blend band 폭 (0 / 10 / 50 / 200 / whole) ───────────────────────────
@@ -917,10 +940,15 @@ def run_e6():
     """
     E6: 블렌딩 경계 폭 비교.
     변수: band_width ∈ {0, 10, 50, 200, 'whole'}
-    출력: 각 조건의 파노라마 이미지 (5장) + CSV
+    출력: 파노라마 이미지 5장 + overlap crop 비교 이미지 + CSV
+    지표: pano 크기, seam_vis (seam 위 gradient / away gradient 비율),
+          ghosting (overlap에서 alpha 가중 절대차)
+    seam_vis, ghosting은 frame0–frame1 쌍에서만 계산 (전체 파노라마 아님).
     """
     import glob as _glob
     from src.pano.pipeline import run_panorama
+    from src.pano.warp import inverse_warp
+    from src.pano.blend import alpha_blend, compute_alpha_map
 
     out_dir = os.path.join(os.path.dirname(__file__), '..', 'results', 'E6')
     os.makedirs(out_dir, exist_ok=True)
@@ -931,10 +959,47 @@ def run_e6():
         raise RuntimeError(f"E6: 프레임 부족 ({len(frame_paths)}개). extract_frames.py로 추출 필요.")
     print(f"E6: 프레임 {len(frame_paths)}개  band_width 조건 {BAND_WIDTHS}")
 
-    rows = []
+    # ── frame0, frame1 쌍 준비 (seam_vis + ghosting 계산용) ──────────────────
+    bgr0 = cv2.imread(FRAME0)
+    bgr1 = cv2.imread(FRAME1)
+    gray0 = cv2.cvtColor(bgr0, cv2.COLOR_BGR2GRAY)
+    H_01, _ = load_checkpoint_H('0-1')
+    if H_01 is None:
+        raise RuntimeError("E6: checkpoints.json에 0-1 항목이 필요합니다.")
+
+    h_f, w_f = gray0.shape
+    pair_shape = (h_f, w_f)   # frame0, frame1 동일 크기로 왜핑
+
+    # frame1을 frame0 좌표계로 warp (inverse, bilinear)
+    warped_b, mask_b = inverse_warp(bgr1, H_01, pair_shape, mode='bilinear')
+    # frame0은 identity warp (그 자체가 warped_a)
+    mask_a = np.ones((h_f, w_f), dtype=bool)
+
+    def _numpy_gradient(img_gray):
+        """NumPy 유한차분으로 gradient magnitude 계산 (Sobel 대신)."""
+        img = img_gray.astype(np.float64)
+        # gx: x 방향 중앙 차분 (경계는 clip)
+        gx = np.zeros_like(img)
+        gx[:, 1:-1] = np.abs(img[:, 2:] - img[:, :-2]) / 2.0
+        gx[:, 0]    = np.abs(img[:, 1] - img[:, 0])
+        gx[:, -1]   = np.abs(img[:, -1] - img[:, -2])
+        # gy: y 방향 중앙 차분
+        gy = np.zeros_like(img)
+        gy[1:-1, :] = np.abs(img[2:, :] - img[:-2, :]) / 2.0
+        gy[0, :]    = np.abs(img[1, :] - img[0, :])
+        gy[-1, :]   = np.abs(img[-1, :] - img[-2, :])
+        return np.sqrt(gx ** 2 + gy ** 2)
+
+    # ── 각 band 조건별 처리 ───────────────────────────────────────────────────
+    rows      = []
+    crop_imgs = []   # overlap crop 모음 (가로 이어붙임용)
+    CROP_HALF = 200  # overlap 중심 ±200px
+
     for bw in BAND_WIDTHS:
         tag = f"band{bw}"
         print(f"  blend_band={bw} 실행 중...")
+
+        # 전체 파노라마 (전체 프레임)
         pano, _ = run_panorama(
             frame_paths, SIFT_FINAL_FLAGS,
             ratio=RATIO_DEFAULT, ransac_iter=RANSAC_ITERS, ransac_tau=RANSAC_TAU,
@@ -942,83 +1007,310 @@ def run_e6():
         )
         save_path = os.path.join(out_dir, f"pano_{tag}.jpg")
         cv2.imwrite(save_path, pano)
-        rows.append((str(bw), pano.shape[0], pano.shape[1]))
         print(f"    저장: {save_path}")
+
+        # ── seam_vis + ghosting: frame0–frame1 쌍에서만 계산 ─────────────────
+        # 이 쌍에 대해서만 alpha_blend 적용
+        blended_pair = alpha_blend(bgr0, mask_a, warped_b, mask_b, band_width=bw)
+        overlap = mask_a & mask_b
+
+        # alpha 맵 얻기 (hard seam = 0은 alpha 개념 없어 seam_vis 측정 의미 없음)
+        if bw == 0:
+            seam_vis  = float('nan')
+            ghosting  = float('nan')
+        else:
+            alpha_map = compute_alpha_map(mask_a, mask_b, bw)   # (H, W) float32
+
+            # --- seam_vis ---
+            # 행마다 alpha=0.5 위치(seam x) 탐색
+            gray_blend = cv2.cvtColor(blended_pair, cv2.COLOR_BGR2GRAY)
+            grad = _numpy_gradient(gray_blend)
+
+            seam_grads  = []
+            away_grads  = []
+            overlap_rows = np.where(overlap.any(axis=1))[0]
+            for r in overlap_rows:
+                row_alpha = alpha_map[r]
+                ov_cols   = np.where(overlap[r])[0]
+                if len(ov_cols) < 5:
+                    continue
+                # alpha가 0.5에 가장 가까운 열을 seam으로 삼음
+                diffs   = np.abs(row_alpha[ov_cols] - 0.5)
+                x_mid   = int(ov_cols[np.argmin(diffs)])
+                x_left  = int(ov_cols[0])
+                x_right = int(ov_cols[-1])
+
+                # seam 3px 띠
+                seam_cols = [c for c in [x_mid - 1, x_mid, x_mid + 1]
+                             if 0 <= c < w_f]
+                # away 좌 3px 띠 (x_mid-21 ~ x_mid-19)
+                away_l = [c for c in [x_mid - 21, x_mid - 20, x_mid - 19]
+                          if x_left <= c < w_f]
+                # away 우 3px 띠 (x_mid+19 ~ x_mid+21)
+                away_r = [c for c in [x_mid + 19, x_mid + 20, x_mid + 21]
+                          if 0 <= c <= x_right]
+                away_cols = away_l + away_r
+
+                if seam_cols:
+                    seam_grads.append(float(grad[r, seam_cols].mean()))
+                if away_cols:
+                    away_grads.append(float(grad[r, away_cols].mean()))
+
+            if seam_grads and away_grads:
+                seam_vis = float(np.mean(seam_grads)) / (float(np.mean(away_grads)) + 1e-6)
+            else:
+                seam_vis = float('nan')
+
+            # --- ghosting ---
+            # overlap에서 2 * min(alpha, 1-alpha) * |gray_a - gray_b| の mean
+            gray_a_f = bgr0[:, :, 0].astype(np.float64)   # 단순화: B채널 대신 gray 사용
+            gray_a_f = cv2.cvtColor(bgr0, cv2.COLOR_BGR2GRAY).astype(np.float64)
+            gray_b_f = cv2.cvtColor(warped_b, cv2.COLOR_BGR2GRAY).astype(np.float64)
+            alpha_ov = alpha_map[overlap].astype(np.float64)
+            diff_ov  = np.abs(gray_a_f[overlap] - gray_b_f[overlap])
+            ghost_vals = 2.0 * np.minimum(alpha_ov, 1.0 - alpha_ov) * diff_ov
+            ghosting = float(ghost_vals.mean()) if len(ghost_vals) > 0 else float('nan')
+
+        # ── overlap 중심 crop 저장 (crop_imgs에 추가) ─────────────────────────
+        ov_cols_all = np.where(overlap.any(axis=0))[0]
+        if len(ov_cols_all) > 0:
+            x_center = int(ov_cols_all.mean())
+            x_lo_c   = max(0, x_center - CROP_HALF)
+            x_hi_c   = min(w_f, x_center + CROP_HALF)
+            crop     = blended_pair[:, x_lo_c:x_hi_c]
+        else:
+            crop = blended_pair
+
+        # 조건 레이블 추가
+        label_crop = crop.copy()
+        cv2.putText(label_crop, f"band={bw}", (4, 24),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+        crop_imgs.append(label_crop)
+
+        rows.append((str(bw), pano.shape[0], pano.shape[1], seam_vis, ghosting))
+        print(f"    seam_vis={seam_vis:.4f}  ghosting={ghosting:.4f}"
+              if not (isinstance(seam_vis, float) and np.isnan(seam_vis))
+              else f"    seam_vis=nan  ghosting=nan  (band=0은 hard seam — 미측정)")
+
+    # ── crop 비교 이미지 저장 ─────────────────────────────────────────────────
+    if crop_imgs:
+        # 세로 크기 맞춰 가로 이어붙임
+        max_h = max(c.shape[0] for c in crop_imgs)
+        padded = []
+        for c in crop_imgs:
+            if c.shape[0] < max_h:
+                pad = np.zeros((max_h - c.shape[0], c.shape[1], 3), dtype=np.uint8)
+                c = np.vstack([c, pad])
+            padded.append(c)
+        crop_compare = np.hstack(padded)
+        cv2.imwrite(os.path.join(out_dir, 'crop_band_comparison.jpg'), crop_compare)
+        print(f"    저장: {out_dir}/crop_band_comparison.jpg")
 
     csv_path = os.path.join(out_dir, 'e6_blend.csv')
     with open(csv_path, 'w', newline='', encoding='utf-8') as f:
         wr = csv.writer(f)
-        wr.writerow(['band_width', 'pano_h', 'pano_w'])
-        for r in rows:
-            wr.writerow(r)
+        wr.writerow(['band_width', 'pano_h', 'pano_w', 'seam_vis', 'ghosting'])
+        for bw_s, ph, pw, sv, gh in rows:
+            sv_s = f"{sv:.6f}" if not (isinstance(sv, float) and np.isnan(sv)) else 'nan'
+            gh_s = f"{gh:.6f}" if not (isinstance(gh, float) and np.isnan(gh)) else 'nan'
+            wr.writerow([bw_s, ph, pw, sv_s, gh_s])
 
     print(f"\n결과 저장: {out_dir}/")
-    print("  → 보기 포인트: band=0은 경계선이 선명하게 보이고, "
-          "'whole'은 넓게 흐릿하게 블렌딩됨. 50~200이 최적 절충점.")
+    print("  → band=0은 경계선이 선명하고 seam_vis↑, 'whole'은 ghosting↑ 경향 확인할 것.")
 
 
-# ── E7: 프레임 간격 (5 / 15 / 30 / 60) ─────────────────────────────────────
+# ── E7: 비디오 프레임 간격 (5 / 15 / 30 / 60) ───────────────────────────────
 
 def run_e7():
     """
-    E7: 파노라마 프레임 샘플링 간격 비교.
-    변수: frame_interval ∈ {5, 15, 30, 60}
-      → 디렉토리에 있는 프레임 목록에서 every-N 샘플링으로 구현.
-      → 목표 간격에 맞는 충분한 프레임 수가 없으면 가능한 간격으로 대체.
-      → 더 많은 프레임은 tools/extract_frames.py 로 추출 후 재실행.
-    지표: 선택 프레임 수, 파노라마 크기, 시각 품질 (파일로 저장해 비교)
+    E7: 비디오 프레임 간격에 따른 체인 품질 비교.
+
+    변수: N (비디오 프레임 간격) ∈ {5, 15, 30, 60}
+    구간 0→1: src_frame {3, 3+N, 3+2N, ..., 451}  (양 끝 고정)
+    구간 1→2: src_frame {451, 451+N, ..., 832}      (양 끝 고정)
+    마지막 걸음은 N보다 짧을 수 있음.
+
+    추출: tools/extract_frames.py 의 downsample() 을 그대로 import해 사용.
+    검증: 비디오 frame 3/451/832 를 뽑아 기존 frame_000/001/002.jpg 와 픽셀 비교.
+    지표:
+      - pair당 inlier 수 (평균·최소)
+      - 각 구간 끝 checkpoint 5점 reproj error (checkpoints.json)
+        0→1은 참고, 1→2가 주 지표
+    기록: 간격별 · 구간별 pair 수, 마지막 걸음 길이, 곱셈 횟수 (= pair 수)
     """
-    import glob as _glob
-    from src.pano.pipeline import run_panorama
+    _tools = os.path.join(os.path.dirname(__file__), '..', 'tools')
+    if _tools not in sys.path:
+        sys.path.insert(0, _tools)
+    from extract_frames import downsample as _downsample
+
+    from src.pano.sift_desc import sift
+    from src.pano.match import ratio_test_match
+    from src.pano.homography import ransac, reproj_error
+
+    VIDEO_PATH = os.path.join(os.path.dirname(__file__), '..',
+                              'data', 'raw', 'videos', 'set1_take4.MOV')
+    LONG_SIDE  = 1280
+    # 기준 비디오 프레임 인덱스 (summary.json 기반)
+    BASE_FRAMES = [3, 451, 832]   # → frame_000, frame_001, frame_002
+    SEGMENTS = [
+        ("0-1", BASE_FRAMES[0], BASE_FRAMES[1]),
+        ("1-2", BASE_FRAMES[1], BASE_FRAMES[2]),
+    ]
+
+    with open(CHECKPOINTS_PATH, encoding='utf-8') as f:
+        ckpt_data = json.load(f)
 
     out_dir = os.path.join(os.path.dirname(__file__), '..', 'results', 'E7')
     os.makedirs(out_dir, exist_ok=True)
 
-    all_frames = sorted(_glob.glob(os.path.join(FRAME_DIR, '*.jpg')))
-    n_total = len(all_frames)
-    print(f"E7: 가용 프레임 {n_total}개 발견")
+    if not os.path.exists(VIDEO_PATH):
+        print(f"E7: 비디오 없음 — {VIDEO_PATH}")
+        print("  data/raw/videos/set1_take4.MOV 를 준비 후 재실행.")
+        return
 
-    TARGET_INTERVALS = [5, 15, 30, 60]
-    # 간격 N 적용 시 선택 프레임 수 = floor((n_total-1)/N) + 1 >= 2 이면 유효
-    intervals = [i for i in TARGET_INTERVALS if (n_total - 1) // i + 1 >= 2]
+    cap = cv2.VideoCapture(VIDEO_PATH)
+    if not cap.isOpened():
+        print(f"E7: 비디오 열기 실패 — {VIDEO_PATH}")
+        return
 
-    if not intervals:
-        # 프레임 부족 → 가능한 간격 (1 ~ n_total-1)으로 대체
-        intervals = [i for i in range(1, n_total) if (n_total - 1) // i + 1 >= 2]
-        if intervals:
-            print(f"  경고: 목표 간격 {TARGET_INTERVALS} 적용 불가 (프레임 부족).")
-            print(f"  가능한 간격: {intervals}")
-            print("  → tools/extract_frames.py 로 더 많은 프레임 추출 후 재실행 권장.")
-        else:
-            raise RuntimeError(f"E7: 프레임 부족 ({n_total}개). 최소 2개 필요.")
+    def _read_frame(src_idx):
+        """비디오에서 src_idx 번 프레임을 읽어 downsample 적용."""
+        cap.set(cv2.CAP_PROP_POS_FRAMES, src_idx)
+        ok, frame = cap.read()
+        if not ok:
+            raise RuntimeError(f"E7: frame {src_idx} 읽기 실패")
+        return _downsample(frame, LONG_SIDE)
 
-    rows = []
-    for interval in intervals:
-        selected = all_frames[::interval]
-        if len(selected) < 2:
-            print(f"  interval={interval}: 선택 {len(selected)}개 — 건너뜀")
+    # ── 픽셀 검증: 비디오 frame 3/451/832 ↔ frame_000/001/002.jpg ────────────
+    print("E7: 픽셀 검증 중...")
+    ref_names = ["frame_000.jpg", "frame_001.jpg", "frame_002.jpg"]
+    pixel_ok = True
+    for src_idx, ref_name in zip(BASE_FRAMES, ref_names):
+        extracted = _read_frame(src_idx)
+        ref_img   = cv2.imread(os.path.join(FRAME_DIR, ref_name))
+        if ref_img is None:
+            print(f"  {ref_name}: 파일 없음 — 건너뜀")
             continue
-        print(f"\nE7: interval={interval} ({len(selected)}개 프레임)...")
-        pano, _ = run_panorama(
-            selected, SIFT_FINAL_FLAGS,
-            ratio=RATIO_DEFAULT, ransac_iter=RANSAC_ITERS, ransac_tau=RANSAC_TAU,
-            blend_band=BLEND_BAND, seed=0,
-        )
-        save_path = os.path.join(out_dir, f"pano_interval{interval}.jpg")
-        cv2.imwrite(save_path, pano)
-        rows.append((interval, len(selected), pano.shape[0], pano.shape[1]))
-        print(f"  저장: {save_path}  크기={pano.shape[1]}x{pano.shape[0]}")
+        if extracted.shape != ref_img.shape:
+            print(f"  frame {src_idx} vs {ref_name}: shape 불일치 "
+                  f"{extracted.shape} vs {ref_img.shape}")
+            pixel_ok = False
+        else:
+            diff = np.abs(extracted.astype(np.int32) - ref_img.astype(np.int32))
+            # JPEG 재압축 허용: max_diff <= 2 를 OK 기준으로 삼음
+            status = "OK" if diff.max() <= 2 else "MISMATCH"
+            print(f"  frame {src_idx} vs {ref_name}: "
+                  f"max_diff={diff.max()}  mean_diff={diff.mean():.4f}  {status}")
+            if diff.max() > 2:
+                pixel_ok = False
+    if pixel_ok:
+        print("  픽셀 검증 통과.")
+    else:
+        print("  경고: 픽셀 불일치 — JPEG 재저장 오차 가능. 계속 진행.")
+
+    # ── 간격별 실험 ───────────────────────────────────────────────────────────
+    TARGET_INTERVALS = [5, 15, 30, 60]
+    csv_rows = []
+
+    for N in TARGET_INTERVALS:
+        print(f"\nE7: N={N} (비디오 프레임 간격)...")
+
+        for seg_key, seg_start, seg_end in SEGMENTS:
+            # 구간 내 src_frame 목록: seg_start, seg_start+N, ..., seg_end
+            indices = list(range(seg_start, seg_end, N))
+            if not indices or indices[-1] != seg_end:
+                indices.append(seg_end)   # 마지막은 항상 seg_end
+            # 중복 제거 (seg_start == seg_end 인 경우 방어)
+            indices = sorted(set(indices))
+
+            n_pairs   = len(indices) - 1
+            last_step = indices[-1] - indices[-2]
+            n_mults   = n_pairs    # H 체인에서 행렬 곱 횟수
+
+            print(f"  구간 {seg_key}: {n_pairs}쌍  마지막걸음={last_step}  곱셈={n_mults}회")
+
+            # 프레임 로드 + grayscale + SIFT
+            frames_bgr  = [_read_frame(idx) for idx in indices]
+            frames_gray = [cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) for f in frames_bgr]
+            kps_list    = [sift(g, **SIFT_FINAL_FLAGS) for g in frames_gray]
+
+            # 인접 쌍별 H 추정
+            H_pairs_seg    = []
+            inlier_counts  = []
+            for k in range(n_pairs):
+                xy_a, da = kps_list[k]
+                xy_b, db = kps_list[k + 1]
+                m = ratio_test_match(da, db, RATIO_DEFAULT)
+                if len(m) < 4:
+                    print(f"    pair {k} (frames {indices[k]}-{indices[k+1]}): "
+                          f"매칭 부족 ({len(m)}개)")
+                    H_pairs_seg.append(np.eye(3))
+                    inlier_counts.append(0)
+                    continue
+                H_pair, inliers = ransac(
+                    xy_a[m[:, 0]], xy_b[m[:, 1]],
+                    n_iter=RANSAC_ITERS, tau=RANSAC_TAU, seed=k,
+                )
+                n_in = int(inliers.sum())
+                inlier_counts.append(n_in)
+                H_pairs_seg.append(H_pair)
+                print(f"    pair {k} (frames {indices[k]}-{indices[k+1]}): "
+                      f"matches={len(m)}  inliers={n_in}")
+
+            # H 체인: seg_start → seg_end
+            # H_pair[k]: frames[k] → frames[k+1]
+            # H_chain = H_pair[n-1] @ ... @ H_pair[0]
+            H_chain = np.eye(3)
+            for H_p in H_pairs_seg:
+                H_chain = H_p @ H_chain
+
+            # checkpoint 5점 reproj error
+            if seg_key in ckpt_data:
+                corr     = np.array(ckpt_data[seg_key], dtype=np.float64)
+                errs     = reproj_error(H_chain, corr[:, :2], corr[:, 2:])
+                ckpt_mean = float(errs.mean())
+                ckpt_max  = float(errs.max())
+            else:
+                ckpt_mean = ckpt_max = float('nan')
+
+            inlier_mean = float(np.mean(inlier_counts)) if inlier_counts else float('nan')
+            inlier_min  = int(min(inlier_counts)) if inlier_counts else -1
+
+            print(f"  구간 {seg_key}: inlier avg={inlier_mean:.1f} min={inlier_min}  "
+                  f"ckpt mean={ckpt_mean:.2f}px max={ckpt_max:.2f}px")
+
+            csv_rows.append({
+                'N': N,
+                'seg': seg_key,
+                'n_pairs': n_pairs,
+                'last_step': last_step,
+                'n_mults': n_mults,
+                'inlier_mean': inlier_mean,
+                'inlier_min': inlier_min,
+                'ckpt_reproj_mean': ckpt_mean,
+                'ckpt_reproj_max': ckpt_max,
+            })
+
+    cap.release()
 
     csv_path = os.path.join(out_dir, 'e7_interval.csv')
     with open(csv_path, 'w', newline='', encoding='utf-8') as f:
         wr = csv.writer(f)
-        wr.writerow(['interval', 'n_frames', 'pano_h', 'pano_w'])
-        for r in rows:
-            wr.writerow(r)
+        wr.writerow(['N', 'seg', 'n_pairs', 'last_step', 'n_mults',
+                     'inlier_mean', 'inlier_min',
+                     'ckpt_reproj_mean', 'ckpt_reproj_max'])
+        for r in csv_rows:
+            def _fmt(v):
+                if isinstance(v, float):
+                    return 'nan' if np.isnan(v) else f"{v:.4f}"
+                return str(v)
+            wr.writerow([r['N'], r['seg'], r['n_pairs'], r['last_step'], r['n_mults'],
+                         _fmt(r['inlier_mean']), r['inlier_min'],
+                         _fmt(r['ckpt_reproj_mean']), _fmt(r['ckpt_reproj_max'])])
 
     print(f"\n결과 저장: {out_dir}/")
-    print("  → 보기 포인트: 간격이 클수록 프레임 수는 줄고 겹침이 줄어 "
-          "매칭 실패 가능성 증가. 최적 간격 확인.")
+    print("  → 보기 포인트: N 증가 → 쌍 수 감소, 마지막 걸음 단축, "
+          "checkpoint reproj error(1-2 구간)로 체인 오차 비교.")
 
 
 # ── E8: 참조 프레임 — first vs middle ───────────────────────────────────────
@@ -1027,7 +1319,9 @@ def run_e8():
     """
     E8: 체인 참조 프레임 선택 비교.
     변수: ref_idx = 0 (first) vs ref_idx = n//2 (middle)
-    지표: 파노라마 크기, 양 끝 프레임의 corner displacement (왜곡량)
+    지표: 파노라마 크기, 양 끝 프레임의 area_stretch
+      area_stretch = Shoelace 공식으로 투영된 4 모서리 넓이 / (W*H)
+      1.0이면 왜곡 없음, 클수록 프레임이 많이 늘어남.
     """
     import glob as _glob
     from src.pano.pipeline import run_panorama
@@ -1038,6 +1332,26 @@ def run_e8():
 
     out_dir = os.path.join(os.path.dirname(__file__), '..', 'results', 'E8')
     os.makedirs(out_dir, exist_ok=True)
+
+    def shoelace_area(pts):
+        """
+        Shoelace 공식으로 순서대로 주어진 4 꼭짓점의 넓이 반환.
+
+        Parameters
+        ----------
+        pts : (4, 2) 배열 — (x, y) 순서로 모서리 4개
+
+        Returns
+        -------
+        area : float
+        """
+        n = len(pts)
+        area = 0.0
+        for i in range(n):
+            j = (i + 1) % n
+            area += pts[i, 0] * pts[j, 1]
+            area -= pts[j, 0] * pts[i, 1]
+        return 0.5 * abs(area)
 
     frame_paths = sorted(_glob.glob(os.path.join(FRAME_DIR, '*.jpg')))
     n = len(frame_paths)
@@ -1056,12 +1370,18 @@ def run_e8():
                       n_iter=RANSAC_ITERS, tau=RANSAC_TAU, seed=i)
         H_pairs.append(H)
 
-    src_hw = gray_list[0].shape   # (h, w)
-    h_f, w_f = src_hw
-    # 모서리 4개 (동차 좌표)
-    corners_h = np.array([[0, 0, 1], [w_f - 1, 0, 1],
-                           [0, h_f - 1, 1], [w_f - 1, h_f - 1, 1]],
-                          dtype=np.float64).T  # (3, 4)
+    h_f, w_f = gray_list[0].shape   # (H, W)
+    orig_area = float(w_f * h_f)
+
+    # 끝 프레임 모서리 4개 (x, y), 반시계 방향
+    corners_xy = np.array([
+        [0,       0      ],
+        [w_f - 1, 0      ],
+        [w_f - 1, h_f - 1],
+        [0,       h_f - 1],
+    ], dtype=np.float64)                   # (4, 2)
+    corners_h = np.c_[corners_xy,
+                      np.ones(4)].T        # (3, 4) 동차 좌표
 
     ref_configs = [("first", 0), ("middle", n // 2)]
     rows = []
@@ -1076,35 +1396,32 @@ def run_e8():
         save_path = os.path.join(out_dir, f"pano_{name}.jpg")
         cv2.imwrite(save_path, pano)
 
-        # 양 끝 프레임의 corner displacement 계산
+        # 양 끝 프레임의 area_stretch 계산
         chain = chain_to_reference(H_pairs, ref_idx=ref_idx)
-        disps = []
+        stretches = []
         for k in [0, n - 1]:
-            if k == ref_idx:
-                disps.append(0.0)
-                continue
             p = chain[k] @ corners_h       # (3, 4)
-            p_xy = p[:2] / p[2]            # (2, 4) — 참조 좌표계에서의 위치
-            orig_xy = corners_h[:2]        # (2, 4) — 원본 위치
-            disp = float(np.linalg.norm(p_xy - orig_xy, axis=0).mean())
-            disps.append(disp)
+            p_xy = (p[:2] / p[2]).T        # (4, 2) — 참조 좌표계에서의 위치
+            area = shoelace_area(p_xy)
+            stretches.append(area / orig_area)
 
         rows.append((name, ref_idx, pano.shape[0], pano.shape[1],
-                     disps[0], disps[-1]))
+                     stretches[0], stretches[-1]))
         print(f"  저장: {save_path}  크기={pano.shape[1]}x{pano.shape[0]}")
-        print(f"  corner displacement — frame0: {disps[0]:.1f}px  "
-              f"frame{n-1}: {disps[-1]:.1f}px")
+        print(f"  area_stretch — frame0: {stretches[0]:.4f}  "
+              f"frame{n-1}: {stretches[-1]:.4f}")
 
     csv_path = os.path.join(out_dir, 'e8_ref.csv')
     with open(csv_path, 'w', newline='', encoding='utf-8') as f:
         wr = csv.writer(f)
         wr.writerow(['ref_mode', 'ref_idx', 'pano_h', 'pano_w',
-                     'disp_first_px', 'disp_last_px'])
-        for r in rows:
-            wr.writerow(r)
+                     'area_stretch_first', 'area_stretch_last'])
+        for name, ri, ph, pw, sf, sl in rows:
+            wr.writerow([name, ri, ph, pw, f"{sf:.6f}", f"{sl:.6f}"])
 
     print(f"\n결과 저장: {out_dir}/")
-    print("  → 보기 포인트: middle ref에서 양 끝 displacement가 균형 잡히는지 확인.")
+    print("  → 보기 포인트: middle ref에서 양 끝 area_stretch가 균형 잡히는지 확인.")
+    print("    area_stretch=1.0이면 왜곡 없음, >1이면 프레임이 늘어남.")
 
 
 # ── E9: Set 2 (parallax 처리) ────────────────────────────────────────────────
@@ -1121,13 +1438,13 @@ def run_e9():
     from src.pano.match import ratio_test_match
     from src.pano.homography import ransac
 
-    SET2_DIR = os.path.join(os.path.dirname(__file__), '..', 'data', 'frames', 'set2')
+    SET2_DIR = os.path.join(os.path.dirname(__file__), '..', 'data', 'frames', 'set2_take5')
     out_dir  = os.path.join(os.path.dirname(__file__), '..', 'results', 'E9')
     os.makedirs(out_dir, exist_ok=True)
 
     set2_frames = sorted(_glob.glob(os.path.join(SET2_DIR, '*.jpg')))
     if len(set2_frames) < 2:
-        print("E9: Set 2 프레임이 없거나 부족합니다.")
+        print("E9: Set 2 (set2_take5) 프레임이 없거나 부족합니다.")
         print(f"  경로: {SET2_DIR}")
         print("  준비 방법:")
         print("    1) 시차 환경에서 촬영한 영상(mp4/mov)을 data/ 에 넣기")

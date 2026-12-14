@@ -106,9 +106,9 @@ def inverse_warp(src, H, out_shape, mode="bilinear"):
     return warped, valid
 
 
-def forward_warp(src, H, out_shape):
+def forward_warp_nearest(src, H, out_shape):
     """
-    순방향 매핑: src 픽셀을 H로 투영해 dst에 직접 기록 (홀 발생 가능).
+    순방향 매핑 (최근접): src 픽셀을 H로 투영해 dst에 직접 기록 (홀 발생 가능).
 
     비교용 — inverse_warp보다 홀이 많고 품질이 낮다.
 
@@ -152,3 +152,103 @@ def forward_warp(src, H, out_shape):
     warped[yd_v, xd_v] = src[ys_v, xs_v]
     mask  [yd_v, xd_v] = True
     return warped, mask
+
+
+def forward_warp_bilinear(src, H, out_shape):
+    """
+    순방향 매핑 (쌍선형 splatting): 각 src 픽셀을 H로 투영한 뒤
+    목적지 좌표 주변 4개 이웃에 bilinear 가중치로 분산(scatter)해 기록.
+
+    최근접 순방향보다 홀이 적고 경계가 부드럽다.
+    각 dst 픽셀 값 = Σ(픽셀×가중치) / Σ(가중치)
+
+    Parameters
+    ----------
+    src       : (H_s, W_s, 3) uint8
+    H         : (3, 3) float64  — src → dst 호모그래피
+    out_shape : (H_out, W_out)
+
+    Returns
+    -------
+    warped : (H_out, W_out, 3) uint8
+    mask   : (H_out, W_out)   bool  — weight_total > 0 인 픽셀
+    """
+    H_out, W_out = out_shape
+    H_s,   W_s   = src.shape[:2]
+
+    # src 픽셀 그리드 → dst 좌표로 순방향 투영
+    ys_s = np.arange(H_s, dtype=np.float64)
+    xs_s = np.arange(W_s, dtype=np.float64)
+    XX, YY = np.meshgrid(xs_s, ys_s)              # (H_s, W_s)
+    flat = np.stack([XX.ravel(), YY.ravel(),
+                     np.ones(H_s * W_s)])          # (3, N)
+
+    dp = H @ flat                                  # (3, N)
+    dp /= dp[2:3]
+    dx = dp[0].reshape(H_s, W_s)                  # dst x 좌표 (실수)
+    dy = dp[1].reshape(H_s, W_s)                  # dst y 좌표 (실수)
+
+    # 각 src 픽셀에서 bilinear 이웃 4개 계산
+    x0 = np.floor(dx).astype(np.int32)            # 왼쪽 열
+    y0 = np.floor(dy).astype(np.int32)            # 위쪽 행
+    wx = dx - x0.astype(np.float64)               # x 소수 부분 (오른쪽 가중치)
+    wy = dy - y0.astype(np.float64)               # y 소수 부분 (아래쪽 가중치)
+
+    # 누산기: float64로 정확히 합산
+    acc      = np.zeros((H_out, W_out, 3), dtype=np.float64)
+    weight_t = np.zeros((H_out, W_out),    dtype=np.float64)
+
+    src_f = src.astype(np.float64)                # (H_s, W_s, 3)
+
+    # 4개 이웃: (x0, y0), (x0+1, y0), (x0, y0+1), (x0+1, y0+1)
+    neighbors = [
+        (x0,     y0,     (1 - wx) * (1 - wy)),   # 좌상
+        (x0 + 1, y0,     wx       * (1 - wy)),   # 우상
+        (x0,     y0 + 1, (1 - wx) * wy      ),   # 좌하
+        (x0 + 1, y0 + 1, wx       * wy      ),   # 우하
+    ]
+    for xd, yd, w in neighbors:
+        valid = (xd >= 0) & (xd < W_out) & (yd >= 0) & (yd < H_out)
+        xd_v  = xd[valid]
+        yd_v  = yd[valid]
+        w_v   = w[valid]                           # (M,) 가중치
+        pix_v = src_f[valid]                       # (M, 3) 픽셀값
+
+        # np.add.at: 같은 dst 위치에 여러 기여가 누산될 수 있음
+        np.add.at(weight_t, (yd_v, xd_v), w_v)
+        np.add.at(acc,      (yd_v, xd_v, 0), w_v * pix_v[:, 0])
+        np.add.at(acc,      (yd_v, xd_v, 1), w_v * pix_v[:, 1])
+        np.add.at(acc,      (yd_v, xd_v, 2), w_v * pix_v[:, 2])
+
+    mask = weight_t > 0
+    warped = np.zeros((H_out, W_out, 3), dtype=np.uint8)
+    # 가중 평균 → uint8
+    warped[mask] = np.clip(
+        acc[mask] / weight_t[mask, None], 0, 255
+    ).astype(np.uint8)
+
+    return warped, mask
+
+
+def forward_warp(src, H, out_shape, mode='nearest'):
+    """
+    순방향 매핑 dispatcher.
+
+    Parameters
+    ----------
+    src       : (H_s, W_s, 3) uint8
+    H         : (3, 3) float64  — src → dst 호모그래피
+    out_shape : (H_out, W_out)
+    mode      : 'nearest' | 'bilinear'
+
+    Returns
+    -------
+    warped : (H_out, W_out, 3) uint8
+    mask   : (H_out, W_out)   bool
+    """
+    if mode == 'nearest':
+        return forward_warp_nearest(src, H, out_shape)
+    elif mode == 'bilinear':
+        return forward_warp_bilinear(src, H, out_shape)
+    else:
+        raise ValueError(f"mode='{mode}' — 'nearest' 또는 'bilinear' 중 하나여야 함")

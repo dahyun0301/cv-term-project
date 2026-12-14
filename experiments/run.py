@@ -871,8 +871,11 @@ def run_e5():
     E5: 왜핑 방식 2x2 비교.
     변수1: inverse / forward
     변수2: nearest / bilinear
-    지표: hole 수, hole 비율; 그림: 왜핑 이미지 4장 + hole 위치 그림 4장
-    forward bilinear = bilinear splatting (4칸 가중 분배)
+    지표: hole 수, hole 비율 (footprint 기준)
+      hole = footprint 내부 AND 값을 받지 못한 픽셀
+      footprint = src 4 모서리를 H로 투영한 볼록 사각형 ∩ canvas
+      hole_rate = hole_count / footprint_area
+    그림: 왜핑 4장 + hole 위치 4장 + nearest vs bilinear 확대 crop 비교 1장
     """
     from src.pano.warp import inverse_warp, forward_warp
 
@@ -886,12 +889,39 @@ def run_e5():
         raise RuntimeError("E5: checkpoints.json에 0-1 항목이 필요합니다.")
 
     h, w = gray0.shape
-    out_shape = (h, w)   # frame0과 같은 크기 캔버스
-
+    out_shape = (h, w)
     src_bgr = cv2.cvtColor(gray1, cv2.COLOR_GRAY2BGR)
 
+    def _footprint_mask(H, src_shape, out_shape_hw):
+        """src 4 모서리를 H로 투영한 볼록 사각형 내부를 canvas 위 bool mask로 반환."""
+        H_s, W_s = src_shape[:2]
+        H_o, W_o = out_shape_hw
+        corners = np.array([[0, 0], [W_s-1, 0], [W_s-1, H_s-1], [0, H_s-1]],
+                           dtype=np.float64)
+        hc = np.c_[corners, np.ones(4)] @ H.T  # (4,3)
+        pts = hc[:, :2] / hc[:, 2:3]           # (4,2) in (x,y)
+        # canvas 그리드
+        XX, YY = np.meshgrid(np.arange(W_o, dtype=np.float64),
+                             np.arange(H_o, dtype=np.float64))
+        pxy = np.stack([XX.ravel(), YY.ravel()], axis=1)   # (N, 2)
+        # 볼록 다각형 내부 판정: 각 edge의 cross product 부호가 모두 같으면 내부
+        cross = np.zeros((len(pxy), 4))
+        for i in range(4):
+            p1, p2 = pts[i], pts[(i + 1) % 4]
+            d = p2 - p1
+            to_p = pxy - p1
+            cross[:, i] = d[0] * to_p[:, 1] - d[1] * to_p[:, 0]
+        # CW(≤0) 또는 CCW(≥0) 모두 처리
+        inside = ((cross >= -1e-6).all(axis=1)) | ((cross <= 1e-6).all(axis=1))
+        return inside.reshape(H_o, W_o)
+
+    # footprint는 H_01이 고정이므로 한 번만 계산
+    footprint = _footprint_mask(H_01, src_bgr.shape, out_shape)
+    footprint_area = int(footprint.sum())
+    print(f"E5: footprint_area={footprint_area}px  canvas={h*w}px")
+
     rows = []
-    # 2×2 조건: (method, interp)
+    warped_store = {}   # (method, interp) → warped image (crop 비교용)
     conditions = [
         ('inverse', 'nearest'),
         ('inverse', 'bilinear'),
@@ -906,32 +936,67 @@ def run_e5():
         else:
             warped, mask = forward_warp(src_bgr, H_01, out_shape, mode=interp)
 
-        # hole: mask가 False인 픽셀
-        hole_map   = ~mask
+        # hole = footprint 안쪽 AND 값을 못 받은 픽셀
+        hole_map   = footprint & ~mask
         hole_count = int(hole_map.sum())
-        hole_rate  = float(hole_map.mean())
+        hole_rate  = float(hole_count) / footprint_area if footprint_area > 0 else 0.0
 
-        # 왜핑 이미지 저장
         cv2.imwrite(os.path.join(out_dir, f"warp_{tag}.jpg"), warped)
 
-        # hole 위치 그림: 흑백 캔버스에 hole 픽셀을 빨간색으로 표시
-        hole_vis = cv2.cvtColor(warped, cv2.COLOR_BGR2GRAY)
-        hole_vis_bgr = cv2.cvtColor(hole_vis, cv2.COLOR_GRAY2BGR)
-        hole_vis_bgr[hole_map] = (0, 0, 255)   # BGR 빨간색
+        hole_vis_bgr = cv2.cvtColor(
+            cv2.cvtColor(warped, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+        hole_vis_bgr[hole_map] = (0, 0, 255)
         cv2.imwrite(os.path.join(out_dir, f"hole_{tag}.jpg"), hole_vis_bgr)
 
+        warped_store[(method, interp)] = warped
         rows.append((method, interp, hole_count, hole_rate))
-        print(f"  [{tag}] hole_count={hole_count}  hole_rate={hole_rate:.1%}")
+        print(f"  [{tag}] hole={hole_count}  hole_rate(footprint)={hole_rate:.4f}")
+
+    # ── nearest vs bilinear 확대 crop 비교 그림 (inverse warp) ──────────────
+    warp_nn = warped_store.get(('inverse', 'nearest'))
+    warp_bl = warped_store.get(('inverse', 'bilinear'))
+    if warp_nn is not None and warp_bl is not None:
+        # footprint 중심 근처 60×60 crop (경계선이 보이는 영역)
+        fp_rows = np.where(footprint.any(axis=1))[0]
+        fp_cols = np.where(footprint.any(axis=0))[0]
+        cy = int(fp_rows.mean())
+        # 오른쪽 가장자리 근처 (footprint 경계선이 명확한 곳)
+        cx = int(fp_cols[-1]) - 40
+        cx = max(40, min(w - 40, cx))
+        CSIZE = 60
+        cy0, cy1 = max(0, cy - CSIZE//2), min(h, cy + CSIZE//2)
+        cx0, cx1 = max(0, cx - CSIZE//2), min(w, cx + CSIZE//2)
+        crop_nn = warp_nn[cy0:cy1, cx0:cx1]
+        crop_bl = warp_bl[cy0:cy1, cx0:cx1]
+        # 4× 업스케일 (np.repeat — cv2.resize 사용 불가)
+        UP = 4
+        up_nn = np.repeat(np.repeat(crop_nn, UP, axis=0), UP, axis=1)
+        up_bl = np.repeat(np.repeat(crop_bl, UP, axis=0), UP, axis=1)
+        # 레이블 띠 추가
+        lh = 24
+        def _label(text, width):
+            bar = np.zeros((lh, width, 3), dtype=np.uint8)
+            cv2.putText(bar, text, (4, 18), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.55, (200, 200, 200), 1)
+            return bar
+        col_nn = np.vstack([_label('inverse nearest', up_nn.shape[1]), up_nn])
+        col_bl = np.vstack([_label('inverse bilinear', up_bl.shape[1]), up_bl])
+        sep = np.full((col_nn.shape[0], 2, 3), 128, dtype=np.uint8)
+        compare = np.hstack([col_nn, sep, col_bl])
+        cv2.imwrite(os.path.join(out_dir, 'crop_interp_comparison.jpg'), compare)
+        print(f"  저장: {out_dir}/crop_interp_comparison.jpg  "
+              f"(crop {cy0}:{cy1},{cx0}:{cx1} → {UP}x)")
 
     csv_path = os.path.join(out_dir, 'e5_warp.csv')
     with open(csv_path, 'w', newline='', encoding='utf-8') as f:
         wr = csv.writer(f)
-        wr.writerow(['method', 'interp', 'hole_count', 'hole_rate'])
+        wr.writerow(['method', 'interp', 'hole_count', 'hole_rate_footprint',
+                     'footprint_area'])
         for method, interp, hc, hr in rows:
-            wr.writerow([method, interp, hc, f"{hr:.6f}"])
+            wr.writerow([method, interp, hc, f"{hr:.6f}", footprint_area])
     print(f"\n결과 저장: {out_dir}/")
-    print("  → 왜핑 이미지 4장 + hole 위치 그림 4장 + CSV")
-    print("  → inverse는 hole이 거의 없고, forward는 hole이 많음을 확인할 것.")
+    print("  → inverse hole≈0, forward hole이 많음을 확인할 것.")
+    print("  → crop_interp_comparison.jpg: nearest 계단 vs bilinear 부드러움 비교.")
 
 
 # ── E6: blend band 폭 (0 / 10 / 50 / 200 / whole) ───────────────────────────
@@ -975,20 +1040,29 @@ def run_e6():
     # frame0은 identity warp (그 자체가 warped_a)
     mask_a = np.ones((h_f, w_f), dtype=bool)
 
-    def _numpy_gradient(img_gray):
-        """NumPy 유한차분으로 gradient magnitude 계산 (Sobel 대신)."""
+    def _grad_x(img_gray):
+        """x방향 유한차분 |∂I/∂x| (seam_vis 측정용)."""
         img = img_gray.astype(np.float64)
-        # gx: x 방향 중앙 차분 (경계는 clip)
         gx = np.zeros_like(img)
         gx[:, 1:-1] = np.abs(img[:, 2:] - img[:, :-2]) / 2.0
         gx[:, 0]    = np.abs(img[:, 1] - img[:, 0])
         gx[:, -1]   = np.abs(img[:, -1] - img[:, -2])
-        # gy: y 방향 중앙 차분
-        gy = np.zeros_like(img)
-        gy[1:-1, :] = np.abs(img[2:, :] - img[:-2, :]) / 2.0
-        gy[0, :]    = np.abs(img[1, :] - img[0, :])
-        gy[-1, :]   = np.abs(img[-1, :] - img[-2, :])
-        return np.sqrt(gx ** 2 + gy ** 2)
+        return gx
+
+    # ── seam 위치 사전 계산 (band·α 무관, 모든 band 공통) ────────────────────
+    # overlap = frame0 전체 AND frame1 warp 도달 영역
+    overlap = mask_a & mask_b
+    overlap_rows_pre = np.where(overlap.any(axis=1))[0]
+    # 행마다 겹침 x 구간 중앙을 seam으로 고정
+    seam_x_per_row = {}
+    for _r in overlap_rows_pre:
+        _ov = np.where(overlap[_r])[0]
+        if len(_ov) < 5:
+            continue
+        _x_mid   = int((int(_ov[0]) + int(_ov[-1])) // 2)
+        _x_left  = int(_ov[0])
+        _x_right = int(_ov[-1])
+        seam_x_per_row[_r] = (_x_mid, _x_left, _x_right)
 
     # ── 각 band 조건별 처리 ───────────────────────────────────────────────────
     rows      = []
@@ -1010,66 +1084,41 @@ def run_e6():
         print(f"    저장: {save_path}")
 
         # ── seam_vis + ghosting: frame0–frame1 쌍에서만 계산 ─────────────────
-        # 이 쌍에 대해서만 alpha_blend 적용
         blended_pair = alpha_blend(bgr0, mask_a, warped_b, mask_b, band_width=bw)
-        overlap = mask_a & mask_b
 
-        # alpha 맵 얻기 (hard seam = 0은 alpha 개념 없어 seam_vis 측정 의미 없음)
-        if bw == 0:
-            seam_vis  = float('nan')
-            ghosting  = float('nan')
+        # seam_vis: |gx| at 고정 seam 위치 (모든 band 동일 — band=0 포함)
+        gray_blend = cv2.cvtColor(blended_pair, cv2.COLOR_BGR2GRAY)
+        gx_map = _grad_x(gray_blend)
+        seam_grads = []
+        away_grads = []
+        for _r, (_x_mid, _x_left, _x_right) in seam_x_per_row.items():
+            _seam_cols = [c for c in [_x_mid - 1, _x_mid, _x_mid + 1]
+                          if 0 <= c < w_f]
+            _away_l = [c for c in [_x_mid - 21, _x_mid - 20, _x_mid - 19]
+                       if _x_left <= c < w_f]
+            _away_r = [c for c in [_x_mid + 19, _x_mid + 20, _x_mid + 21]
+                       if 0 <= c <= _x_right]
+            _away_cols = _away_l + _away_r
+            if _seam_cols:
+                seam_grads.append(float(gx_map[_r, _seam_cols].mean()))
+            if _away_cols:
+                away_grads.append(float(gx_map[_r, _away_cols].mean()))
+        if seam_grads and away_grads:
+            seam_vis = float(np.mean(seam_grads)) / (float(np.mean(away_grads)) + 1e-6)
         else:
-            alpha_map = compute_alpha_map(mask_a, mask_b, bw)   # (H, W) float32
+            seam_vis = float('nan')
 
-            # --- seam_vis ---
-            # 행마다 alpha=0.5 위치(seam x) 탐색
-            gray_blend = cv2.cvtColor(blended_pair, cv2.COLOR_BGR2GRAY)
-            grad = _numpy_gradient(gray_blend)
-
-            seam_grads  = []
-            away_grads  = []
-            overlap_rows = np.where(overlap.any(axis=1))[0]
-            for r in overlap_rows:
-                row_alpha = alpha_map[r]
-                ov_cols   = np.where(overlap[r])[0]
-                if len(ov_cols) < 5:
-                    continue
-                # alpha가 0.5에 가장 가까운 열을 seam으로 삼음
-                diffs   = np.abs(row_alpha[ov_cols] - 0.5)
-                x_mid   = int(ov_cols[np.argmin(diffs)])
-                x_left  = int(ov_cols[0])
-                x_right = int(ov_cols[-1])
-
-                # seam 3px 띠
-                seam_cols = [c for c in [x_mid - 1, x_mid, x_mid + 1]
-                             if 0 <= c < w_f]
-                # away 좌 3px 띠 (x_mid-21 ~ x_mid-19)
-                away_l = [c for c in [x_mid - 21, x_mid - 20, x_mid - 19]
-                          if x_left <= c < w_f]
-                # away 우 3px 띠 (x_mid+19 ~ x_mid+21)
-                away_r = [c for c in [x_mid + 19, x_mid + 20, x_mid + 21]
-                          if 0 <= c <= x_right]
-                away_cols = away_l + away_r
-
-                if seam_cols:
-                    seam_grads.append(float(grad[r, seam_cols].mean()))
-                if away_cols:
-                    away_grads.append(float(grad[r, away_cols].mean()))
-
-            if seam_grads and away_grads:
-                seam_vis = float(np.mean(seam_grads)) / (float(np.mean(away_grads)) + 1e-6)
-            else:
-                seam_vis = float('nan')
-
-            # --- ghosting ---
-            # overlap에서 2 * min(alpha, 1-alpha) * |gray_a - gray_b| の mean
-            gray_a_f = bgr0[:, :, 0].astype(np.float64)   # 단순화: B채널 대신 gray 사용
-            gray_a_f = cv2.cvtColor(bgr0, cv2.COLOR_BGR2GRAY).astype(np.float64)
-            gray_b_f = cv2.cvtColor(warped_b, cv2.COLOR_BGR2GRAY).astype(np.float64)
-            alpha_ov = alpha_map[overlap].astype(np.float64)
-            diff_ov  = np.abs(gray_a_f[overlap] - gray_b_f[overlap])
+        # ghosting: α 가중 절대차 (band=0은 alpha∈{0,1}으로 개념 없음 → nan)
+        if bw == 0:
+            ghosting = float('nan')
+        else:
+            alpha_map = compute_alpha_map(mask_a, mask_b, bw)
+            gray_a_f  = cv2.cvtColor(bgr0, cv2.COLOR_BGR2GRAY).astype(np.float64)
+            gray_b_f  = cv2.cvtColor(warped_b, cv2.COLOR_BGR2GRAY).astype(np.float64)
+            alpha_ov  = alpha_map[overlap].astype(np.float64)
+            diff_ov   = np.abs(gray_a_f[overlap] - gray_b_f[overlap])
             ghost_vals = 2.0 * np.minimum(alpha_ov, 1.0 - alpha_ov) * diff_ov
-            ghosting = float(ghost_vals.mean()) if len(ghost_vals) > 0 else float('nan')
+            ghosting   = float(ghost_vals.mean()) if len(ghost_vals) > 0 else float('nan')
 
         # ── overlap 중심 crop 저장 (crop_imgs에 추가) ─────────────────────────
         ov_cols_all = np.where(overlap.any(axis=0))[0]
@@ -1088,9 +1137,9 @@ def run_e6():
         crop_imgs.append(label_crop)
 
         rows.append((str(bw), pano.shape[0], pano.shape[1], seam_vis, ghosting))
-        print(f"    seam_vis={seam_vis:.4f}  ghosting={ghosting:.4f}"
-              if not (isinstance(seam_vis, float) and np.isnan(seam_vis))
-              else f"    seam_vis=nan  ghosting=nan  (band=0은 hard seam — 미측정)")
+        _sv = f"{seam_vis:.4f}" if not np.isnan(seam_vis) else "nan"
+        _gh = f"{ghosting:.4f}" if not np.isnan(ghosting) else "nan (band=0 hard seam)"
+        print(f"    seam_vis={_sv}  ghosting={_gh}")
 
     # ── crop 비교 이미지 저장 ─────────────────────────────────────────────────
     if crop_imgs:
@@ -1181,32 +1230,41 @@ def run_e7():
             raise RuntimeError(f"E7: frame {src_idx} 읽기 실패")
         return _downsample(frame, LONG_SIDE)
 
-    # ── 픽셀 검증: 비디오 frame 3/451/832 ↔ frame_000/001/002.jpg ────────────
-    print("E7: 픽셀 검증 중...")
-    ref_names = ["frame_000.jpg", "frame_001.jpg", "frame_002.jpg"]
-    pixel_ok = True
-    for src_idx, ref_name in zip(BASE_FRAMES, ref_names):
-        extracted = _read_frame(src_idx)
-        ref_img   = cv2.imread(os.path.join(FRAME_DIR, ref_name))
+    # ── 픽셀 검증: ±1 이웃 비교로 중앙 frame이 최소 mean_diff임을 확인 ─────────
+    # 각 기준 frame(3/451/832)의 ±1 이웃 3장을 frame_000/001/002.jpg와 비교.
+    # 중앙 frame의 mean_diff가 가장 작으면 올바른 frame을 추출한 것.
+    print("E7: 픽셀 검증 중 (±1 이웃 비교)...")
+    ref_names   = ["frame_000.jpg", "frame_001.jpg", "frame_002.jpg"]
+    pixel_ok    = True
+    for base_idx, ref_name in zip(BASE_FRAMES, ref_names):
+        ref_img = cv2.imread(os.path.join(FRAME_DIR, ref_name))
         if ref_img is None:
             print(f"  {ref_name}: 파일 없음 — 건너뜀")
             continue
-        if extracted.shape != ref_img.shape:
-            print(f"  frame {src_idx} vs {ref_name}: shape 불일치 "
-                  f"{extracted.shape} vs {ref_img.shape}")
+        neighbors = [base_idx - 1, base_idx, base_idx + 1]
+        diffs = {}
+        for idx in neighbors:
+            try:
+                ext = _read_frame(idx)
+                if ext.shape != ref_img.shape:
+                    diffs[idx] = float('inf')
+                else:
+                    diffs[idx] = float(
+                        np.abs(ext.astype(np.int32) - ref_img.astype(np.int32)).mean())
+            except Exception:
+                diffs[idx] = float('inf')
+        min_idx = min(diffs, key=diffs.get)
+        status = "OK" if min_idx == base_idx else "MISMATCH"
+        for idx in neighbors:
+            marker = " ← min" if idx == min_idx else ""
+            print(f"    frame {idx}: mean_diff={diffs[idx]:.4f}{marker}")
+        print(f"  {ref_name}: 최소 frame={min_idx}  기대={base_idx}  {status}")
+        if min_idx != base_idx:
             pixel_ok = False
-        else:
-            diff = np.abs(extracted.astype(np.int32) - ref_img.astype(np.int32))
-            # JPEG 재압축 허용: max_diff <= 2 를 OK 기준으로 삼음
-            status = "OK" if diff.max() <= 2 else "MISMATCH"
-            print(f"  frame {src_idx} vs {ref_name}: "
-                  f"max_diff={diff.max()}  mean_diff={diff.mean():.4f}  {status}")
-            if diff.max() > 2:
-                pixel_ok = False
     if pixel_ok:
-        print("  픽셀 검증 통과.")
+        print("  픽셀 검증 통과 — 모든 기준 frame이 ±1 중 최소 mean_diff.")
     else:
-        print("  경고: 픽셀 불일치 — JPEG 재저장 오차 가능. 계속 진행.")
+        print("  경고: 픽셀 불일치 — 추출 frame index 확인 필요. 계속 진행.")
 
     # ── 간격별 실험 ───────────────────────────────────────────────────────────
     TARGET_INTERVALS = [5, 15, 30, 60]
@@ -1429,14 +1487,16 @@ def run_e8():
 def run_e9():
     """
     E9: 두 번째 촬영 세트(Set 2) — 시차(parallax)가 있는 환경에서 품질 평가.
-    지표: 각 쌍의 SIFT 매칭 수·RANSAC inlier 수, 최종 파노라마 (시각 비교)
+    지표:
+      pair별: matches, inliers, inlier_ratio, inlier 평균 residual (px)
+      set별: n_frames, pano 크기
     Set 2 프레임이 없으면 준비 방법을 안내하고 종료.
     """
     import glob as _glob
     from src.pano.pipeline import run_panorama
     from src.pano.sift_desc import sift
     from src.pano.match import ratio_test_match
-    from src.pano.homography import ransac
+    from src.pano.homography import ransac, reproj_error
 
     SET2_DIR = os.path.join(os.path.dirname(__file__), '..', 'data', 'frames', 'set2_take5')
     out_dir  = os.path.join(os.path.dirname(__file__), '..', 'results', 'E9')
@@ -1449,35 +1509,50 @@ def run_e9():
         print("  준비 방법:")
         print("    1) 시차 환경에서 촬영한 영상(mp4/mov)을 data/ 에 넣기")
         print("    2) python tools/extract_frames.py \\")
-        print(f"           --src data/<set2_video>.mp4 --out {SET2_DIR} --fps 15")
+        print(f"           data/<set2_video>.mp4 --out {SET2_DIR}")
         print("    3) python experiments/run.py --exp E9 으로 재실행")
         return
 
-    # Set 1과 Set 2 각각 파노라마 생성 후 비교
     set1_frames = sorted(_glob.glob(os.path.join(FRAME_DIR, '*.jpg')))
     datasets = [("set1", set1_frames), ("set2", set2_frames)]
 
-    rows = []
+    set_rows  = []   # set 단위 CSV
+    pair_rows = []   # pair 단위 CSV
+
     for set_name, frames in datasets:
         if len(frames) < 2:
             print(f"  {set_name}: 프레임 부족 ({len(frames)}개) — 건너뜀")
             continue
         print(f"\nE9: {set_name} ({len(frames)}개 프레임)...")
 
-        # 인접 쌍별 매칭 통계 (parallax 영향 측정)
+        # 인접 쌍별 매칭 통계
         for i in range(len(frames) - 1):
             g_a = cv2.cvtColor(cv2.imread(frames[i]),     cv2.COLOR_BGR2GRAY)
             g_b = cv2.cvtColor(cv2.imread(frames[i + 1]), cv2.COLOR_BGR2GRAY)
             xy_a, da = sift(g_a, **SIFT_FINAL_FLAGS)
             xy_b, db = sift(g_b, **SIFT_FINAL_FLAGS)
             m = ratio_test_match(da, db, RATIO_DEFAULT)
-            if len(m) >= 4:
-                _, inliers = ransac(xy_a[m[:, 0]], xy_b[m[:, 1]],
-                                    n_iter=RANSAC_ITERS, tau=RANSAC_TAU, seed=i)
+            n_m = len(m)
+            if n_m >= 4:
+                H_p, inliers = ransac(xy_a[m[:, 0]], xy_b[m[:, 1]],
+                                      n_iter=RANSAC_ITERS, tau=RANSAC_TAU, seed=i)
                 n_in = int(inliers.sum())
+                inlier_ratio = float(n_in) / n_m
+                if n_in > 0:
+                    errs = reproj_error(H_p,
+                                        xy_a[m[:, 0]][inliers],
+                                        xy_b[m[:, 1]][inliers])
+                    mean_residual = float(errs.mean())
+                else:
+                    mean_residual = float('nan')
             else:
                 n_in = 0
-            print(f"  pair {i}-{i+1}: matches={len(m)}  inliers={n_in}")
+                inlier_ratio = 0.0
+                mean_residual = float('nan')
+            print(f"  pair {i}-{i+1}: matches={n_m}  inliers={n_in}  "
+                  f"ratio={inlier_ratio:.3f}  residual={mean_residual:.2f}px")
+            pair_rows.append((set_name, i, i+1, n_m, n_in,
+                              inlier_ratio, mean_residual))
 
         # 전체 파노라마
         try:
@@ -1488,21 +1563,33 @@ def run_e9():
             )
             save_path = os.path.join(out_dir, f"pano_{set_name}.jpg")
             cv2.imwrite(save_path, pano)
-            rows.append((set_name, len(frames), pano.shape[0], pano.shape[1]))
+            set_rows.append((set_name, len(frames), pano.shape[0], pano.shape[1]))
             print(f"  저장: {save_path}  크기={pano.shape[1]}x{pano.shape[0]}")
         except Exception as e:
             print(f"  파노라마 생성 오류: {e}")
-            rows.append((set_name, len(frames), -1, -1))
+            set_rows.append((set_name, len(frames), -1, -1))
 
-    csv_path = os.path.join(out_dir, 'e9_parallax.csv')
-    with open(csv_path, 'w', newline='', encoding='utf-8') as f:
+    # set 단위 CSV
+    csv_set = os.path.join(out_dir, 'e9_parallax.csv')
+    with open(csv_set, 'w', newline='', encoding='utf-8') as f:
         wr = csv.writer(f)
         wr.writerow(['set', 'n_frames', 'pano_h', 'pano_w'])
-        for r in rows:
+        for r in set_rows:
             wr.writerow(r)
 
+    # pair 단위 CSV
+    csv_pair = os.path.join(out_dir, 'e9_pairs.csv')
+    with open(csv_pair, 'w', newline='', encoding='utf-8') as f:
+        wr = csv.writer(f)
+        wr.writerow(['set', 'pair_a', 'pair_b', 'matches', 'inliers',
+                     'inlier_ratio', 'mean_residual_px'])
+        for set_name, ia, ib, nm, ni, ir, mr in pair_rows:
+            mr_s = f"{mr:.4f}" if not np.isnan(mr) else 'nan'
+            wr.writerow([set_name, ia, ib, nm, ni, f"{ir:.4f}", mr_s])
+
     print(f"\n결과 저장: {out_dir}/")
-    print("  → 보기 포인트: Set 2에서 inlier 비율 감소, 파노라마 고스팅/얼라인 오류 확인.")
+    print("  → e9_pairs.csv: pair별 matches/inliers/ratio/residual")
+    print("  → 보기 포인트: Set 2에서 inlier_ratio 감소, mean_residual 증가.")
 
 
 # ── 메인 ─────────────────────────────────────────────────────────────────────

@@ -1108,9 +1108,10 @@ def run_e6():
         else:
             seam_vis = float('nan')
 
-        # ghosting: α 가중 절대차 (band=0은 alpha∈{0,1}으로 개념 없음 → nan)
+        # ghosting: α 가중 절대차
+        # band=0은 alpha∈{0,1} → 2*min(alpha,1-alpha)=0 → 정의상 0.0
         if bw == 0:
-            ghosting = float('nan')
+            ghosting = 0.0
         else:
             alpha_map = compute_alpha_map(mask_a, mask_b, bw)
             gray_a_f  = cv2.cvtColor(bgr0, cv2.COLOR_BGR2GRAY).astype(np.float64)

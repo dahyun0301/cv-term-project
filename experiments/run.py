@@ -162,6 +162,22 @@ def eval_pair(xy_a, desc_a, xy_b, desc_b, T, ratio=0.75, tol=2.0):
     return matches, len(matches), int(ok.sum()), float(ok.mean())
 
 
+# ── SIFT 최종 설정 (E2~E9에서 공통 사용) ────────────────────────────────────
+# E1b stepwise 완료 후 최종 플래그로 업데이트. 현재 = A안 step3 (ori_gauss+edge_kps+subpixel).
+SIFT_FINAL_FLAGS = dict(
+    rotate_grid=True, contrast_kps=True,
+    ori_gauss=True, edge_kps=True, subpixel=True,
+    trilinear=False, multi_ori=False, ori_parabola=False,
+    clip_desc=False, upsample=False,
+)
+
+RATIO_DEFAULT  = 0.75   # E2 기본 ratio
+RANSAC_ITERS   = 500    # E4 기본 RANSAC 반복
+RANSAC_TAU     = 3.0    # E4 기본 inlier threshold (px)
+BLEND_BAND     = 50     # E6 기본 blend band 폭 (px)
+FRAME_INTERVAL = 15     # E7 기본 프레임 간격
+
+
 # ── E1a ──────────────────────────────────────────────────────────────────────
 
 def run_e1a():
@@ -503,6 +519,194 @@ def run_e1b():
     print(f"  s7_final_*.jpg  — 최종 버전 정답/오답 시각화 (6개)")
 
 
+# ── E2: ratio test 임계값 (off / 0.6 / 0.75 / 0.9) ─────────────────────────
+
+def run_e2():
+    """
+    E2: ratio test threshold 비교.
+    조건: set1 frame0↔frame1, frame0↔1.5/2/3× 축소본 (최종 SIFT_FINAL_FLAGS).
+    변수: ratio ∈ {off(1.0), 0.6, 0.75, 0.9}
+    지표: 매칭 수, 정답 수, precision, 처리 시간
+    """
+    tools_dir = os.path.join(os.path.dirname(__file__), '..', 'tools')
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    from test_pairs import downscaled_copy, correct_matches
+    from src.pano.sift_desc import sift
+    from src.pano.match import ratio_test_match
+
+    out_dir = os.path.join(os.path.dirname(__file__), '..', 'results', 'E2')
+    os.makedirs(out_dir, exist_ok=True)
+
+    RATIOS = [1.0, 0.6, 0.75, 0.9]   # 1.0 = ratio test 비활성
+    gray0 = load_gray(FRAME0)
+    gray1 = load_gray(FRAME1)
+    H_01, tol_01 = load_checkpoint_H('0-1')
+
+    xy0, d0 = sift(gray0, **SIFT_FINAL_FLAGS)
+    xy1, d1 = sift(gray1, **SIFT_FINAL_FLAGS)
+
+    conditions = [("frame0↔frame1", gray1, xy1, d1, H_01, tol_01 or 2.0)]
+    for f in (1.5, 2.0, 3.0):
+        img_b, T = downscaled_copy(gray0, f)
+        xy_b, d_b = sift(img_b, **SIFT_FINAL_FLAGS)
+        conditions.append((f"frame0 vs {f:.1f}x", img_b, xy_b, d_b, T, 2.0))
+
+    rows = []
+    for ratio in RATIOS:
+        label = f"ratio={'off' if ratio == 1.0 else ratio}"
+        for cname, img_b, xy_b, d_b, T, tol in conditions:
+            if T is None:
+                continue
+            matches = ratio_test_match(d0, d_b, ratio)
+            ok = correct_matches(xy0, xy_b, matches, T, tol=tol) if len(matches) else np.zeros(0, bool)
+            rows.append((label, cname, len(matches), int(ok.sum()),
+                         float(ok.mean()) if len(ok) else 0.0))
+            print(f"  [{label}] {cname}: m={len(matches)}, ok={ok.sum()}, prec={ok.mean() if len(ok) else 0:.1%}")
+
+    # 결과 저장
+    csv_path = os.path.join(out_dir, 'e2_ratio.csv')
+    with open(csv_path, 'w', newline='', encoding='utf-8') as f:
+        wr = csv.writer(f)
+        wr.writerow(['ratio', 'condition', 'matches', 'correct', 'precision'])
+        for r in rows:
+            wr.writerow(list(r[:-1]) + [f"{r[-1]:.4f}"])
+    print(f"\n결과 저장: {out_dir}/")
+
+
+# ── E3: 4-pt DLT vs inlier refit × normalization (checkpoints 기반) ──────────
+
+def run_e3():
+    """
+    E3: 호모그래피 추정 방식 비교.
+    조건: set1 frame0↔frame1 (checkpoints.json GT).
+    변수1: DLT(4점) vs inlier_refit (RANSAC 후 inlier 전체 재추정)
+    변수2: 정규화 ON/OFF
+    지표: 체크포인트 재투영 오차 (mean / max)
+    """
+    raise NotImplementedError("E3: src/pano/homography.py 완성 후 구현")
+
+
+# ── E4: RANSAC iters × tau 그리드 (10 runs) ─────────────────────────────────
+
+def run_e4():
+    """
+    E4: RANSAC 파라미터 그리드 탐색.
+    변수: iters ∈ {20, 100, 500} × tau ∈ {1, 3, 10} → 9 조건
+    반복: 조건별 10 run (고정 seed 범위 내에서 random subseed)
+    지표: precision, 추정 H의 체크포인트 재투영 오차
+    """
+    raise NotImplementedError("E4: src/pano/homography.py 완성 후 구현")
+
+
+# ── E5: forward vs inverse × nearest vs bilinear, 홀 시각화 ─────────────────
+
+def run_e5():
+    """
+    E5: 왜핑 방식 비교.
+    변수1: forward_warp vs inverse_warp
+    변수2: nearest vs bilinear
+    출력: 왜핑 이미지 4장 + 홀(mask False) 픽셀 비율 표
+    """
+    from src.pano.warp import inverse_warp, forward_warp
+    from src.pano.homography import ransac
+
+    out_dir = os.path.join(os.path.dirname(__file__), '..', 'results', 'E5')
+    os.makedirs(out_dir, exist_ok=True)
+
+    gray0 = load_gray(FRAME0)
+    gray1 = load_gray(FRAME1)
+    H_01, _ = load_checkpoint_H('0-1')
+    if H_01 is None:
+        raise RuntimeError("E5: checkpoints.json에 0-1 항목이 필요합니다.")
+
+    h, w = gray0.shape
+    out_shape = (h, w * 2)   # 단순 2배 폭 캔버스 (합성 목적)
+
+    rows = []
+    for warp_fn, warp_name in [(inverse_warp, 'inverse'), (forward_warp, 'forward')]:
+        for mode in (['nearest', 'bilinear'] if warp_name == 'inverse' else [None]):
+            kw = dict(mode=mode) if mode else {}
+            tag = f"{warp_name}_{mode or ''}"
+            src_bgr = cv2.cvtColor(gray1, cv2.COLOR_GRAY2BGR)
+            if warp_name == 'inverse':
+                warped, mask = warp_fn(src_bgr, H_01, out_shape, **kw)
+            else:
+                warped, mask = warp_fn(src_bgr, H_01, out_shape)
+            hole_rate = float((~mask).mean())
+            rows.append((tag, hole_rate))
+            cv2.imwrite(os.path.join(out_dir, f"warp_{tag}.jpg"), warped)
+            print(f"  [{tag}] hole_rate={hole_rate:.1%}")
+
+    csv_path = os.path.join(out_dir, 'e5_warp.csv')
+    with open(csv_path, 'w', newline='', encoding='utf-8') as f:
+        wr = csv.writer(f)
+        wr.writerow(['method', 'hole_rate'])
+        for r in rows:
+            wr.writerow(r)
+    print(f"\n결과 저장: {out_dir}/")
+
+
+# ── E6: blend band 폭 (0 / 10 / 50 / 200 / whole) ───────────────────────────
+
+def run_e6():
+    """
+    E6: 블렌딩 경계 폭 비교.
+    변수: band_width ∈ {0, 10, 50, 200, 'whole'}
+    출력: 각 조건의 파노라마 이미지 + 경계 가시성 평가
+    """
+    from src.pano.warp import inverse_warp, canvas_shape
+    from src.pano.blend import alpha_blend
+    from src.pano.chain import chain_to_reference
+    from src.pano.homography import ransac
+
+    out_dir = os.path.join(os.path.dirname(__file__), '..', 'results', 'E6')
+    os.makedirs(out_dir, exist_ok=True)
+
+    BAND_WIDTHS = [0, 10, 50, 200, 'whole']
+    raise NotImplementedError("E6: 전체 파이프라인(warp+blend+chain) 연결 후 구현")
+
+
+# ── E7: 프레임 간격 (5 / 15 / 30 / 60) ─────────────────────────────────────
+
+def run_e7():
+    """
+    E7: 파노라마 프레임 샘플링 간격 비교.
+    변수: frame_interval ∈ {5, 15, 30, 60}
+    지표: 매칭 precision, 최종 파노라마 품질 (SSIM / 시각 평가)
+    """
+    raise NotImplementedError("E7: 전체 파이프라인 + 프레임 로드 완성 후 구현")
+
+
+# ── E8: 참조 프레임 — first vs middle ───────────────────────────────────────
+
+def run_e8():
+    """
+    E8: 체인 참조 프레임 선택 비교.
+    변수: ref_idx = 0 (first) vs ref_idx = n//2 (middle)
+    지표: 양 끝 프레임의 왜곡 정도 (corner displacement)
+    """
+    from src.pano.chain import chain_to_reference
+
+    out_dir = os.path.join(os.path.dirname(__file__), '..', 'results', 'E8')
+    os.makedirs(out_dir, exist_ok=True)
+    raise NotImplementedError("E8: 체인 호모그래피 계산 완성 후 구현")
+
+
+# ── E9: Set 2 (parallax 처리) ────────────────────────────────────────────────
+
+def run_e9():
+    """
+    E9: 두 번째 촬영 세트(Set 2) — 시차(parallax)가 있는 환경에서 품질 평가.
+    지표: precision 감소량, 최종 파노라마 artifact 비교
+    """
+    SET2_FRAME0 = os.path.join(os.path.dirname(__file__), '..', 'data',
+                               'frames', 'set2', 'frame_000.jpg')
+    out_dir = os.path.join(os.path.dirname(__file__), '..', 'results', 'E9')
+    os.makedirs(out_dir, exist_ok=True)
+    raise NotImplementedError("E9: Set 2 영상 준비 및 파이프라인 완성 후 구현")
+
+
 # ── 메인 ─────────────────────────────────────────────────────────────────────
 
 def main() -> None:
@@ -510,12 +714,19 @@ def main() -> None:
     parser.add_argument("--exp", choices=EXPERIMENTS, required=True, help="실험 ID")
     args = parser.parse_args()
 
-    if args.exp == "E1a":
-        run_e1a()
-    elif args.exp == "E1b":
-        run_e1b()
-    else:
-        raise NotImplementedError(f"실험 {args.exp} 미구현")
+    dispatch = {
+        "E1a": run_e1a,
+        "E1b": run_e1b,
+        "E2":  run_e2,
+        "E3":  run_e3,
+        "E4":  run_e4,
+        "E5":  run_e5,
+        "E6":  run_e6,
+        "E7":  run_e7,
+        "E8":  run_e8,
+        "E9":  run_e9,
+    }
+    dispatch[args.exp]()
 
 
 if __name__ == "__main__":

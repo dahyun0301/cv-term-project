@@ -55,13 +55,13 @@ DISCRETE_SIGMAS = sorted(set(
 # 공통 헬퍼
 # ══════════════════════════════════════════════════════════════════════════════
 
-def _pipeline(gray, ori_gauss=False, edge_kps=False):
+def _pipeline(gray, ori_gauss=False, edge_kps=False, subpixel=False):
     """반환: xy, desc, ang, sig, ss, xy_det, sigs_det, oct_idxs, s_idxs"""
     g    = gray.astype(np.float64)
     ss   = build_scale_space(g, N_OCT, N_SC, SIG0)
     dgs  = dog(ss)
     xy_det, sigs_det, oct_idxs, s_idxs = _find_extrema_with_info(
-        dgs, subpixel=False, contrast_kps=True, edge_kps=edge_kps)
+        dgs, subpixel=subpixel, contrast_kps=True, edge_kps=edge_kps)
     if len(xy_det) == 0:
         z2 = np.zeros((0, 2)); z1 = np.zeros(0); zi = np.zeros(0, int)
         return z2, np.zeros((0, 128), np.float32), z1, z1, ss, z2, z1, zi, zi
@@ -214,11 +214,11 @@ def _write_csv(out_dir, name, rows, header):
     return path
 
 
-def _section_sigma(gray0_v, xy0_v, sig0_v, og, ek, label, lines):
+def _section_sigma(gray0_v, xy0_v, sig0_v, og, ek, sp, label, lines):
     """[scale] sigma_b/sigma_a 분포 — 한 버전에 대한 행 추가."""
     for factor in (1.5, 2.0, 3.0):
         img_ds, T = downscaled_copy(gray0_v, factor)
-        xy_ds, _, _, sig_ds, *_ = _pipeline(img_ds, ori_gauss=og, edge_kps=ek)
+        xy_ds, _, _, sig_ds, *_ = _pipeline(img_ds, ori_gauss=og, edge_kps=ek, subpixel=sp)
         ia, ib = _find_reproj_pairs(xy0_v, sig0_v, xy_ds, sig_ds, T,
                                     pos_tol=2.0, scale_tol=2.0)
         if len(ia) == 0:
@@ -383,7 +383,7 @@ def run_step0(gray0):
               f"{', '.join(f'{v:.2f}' for v in DISCRETE_SIGMAS[:8])} ...)",
               f"  {'배율':>4}  {'버전':<8}  {'쌍':>5}  {'기댓':>6}  {'평균':>6}  {'중앙':>6}  "
               f"{'std':>5}  {'<기댓-10%':>10}  {'기댓±10%':>9}  {'>기댓+10%':>10}"]
-    _section_sigma(gray0, xy0, sig0, False, False, "baseline", lines)
+    _section_sigma(gray0, xy0, sig0, False, False, False, "baseline", lines)
     lines.append("")
 
     _write_txt(OUT_DIR, 'diag.txt', lines)
@@ -567,8 +567,8 @@ def run_step1(gray0):
     lines += [SEP2, "[scale] 재검출 쌍의 sigma_b/sigma_a 분포 (scale_tol=2.0)",
               f"  {'배율':>4}  {'버전':<8}  {'쌍':>5}  {'기댓':>6}  {'평균':>6}  {'중앙':>6}  "
               f"{'std':>5}  {'<기댓-10%':>10}  {'기댓±10%':>9}  {'>기댓+10%':>10}"]
-    _section_sigma(gray0, xy0_b, sig0_b, False, False, "baseline", lines)
-    _section_sigma(gray0, xy0_1, sig0_1, True,  False, "step1",    lines)
+    _section_sigma(gray0, xy0_b, sig0_b, False, False, False, "baseline", lines)
+    _section_sigma(gray0, xy0_1, sig0_1, True,  False, False, "step1",    lines)
     lines.append("")
 
     _write_txt(OUT_DIR, 'diag.txt', lines)
@@ -780,11 +780,228 @@ def run_step2(gray0):
     lines += [SEP2, "[scale] 재검출 쌍의 sigma_b/sigma_a 분포 (scale_tol=2.0)",
               f"  {'배율':>5}  {'버전':<6}  {'쌍':>5}  {'기댓':>6}  {'평균':>6}  {'중앙':>6}  "
               f"{'std':>5}  {'<기댓-10%':>10}  {'기댓±10%':>9}  {'>기댓+10%':>10}"]
-    _section_sigma(gray0, xy0_1, sig0_1, True, False, "step1", lines)
-    _section_sigma(gray0, xy0_2, sig0_2, True, True,  "step2", lines)
+    _section_sigma(gray0, xy0_1, sig0_1, True, False, False, "step1", lines)
+    _section_sigma(gray0, xy0_2, sig0_2, True, True,  False, "step2", lines)
     lines.append("")
 
     _write_txt(OUT_DIR, 'diag.txt', lines)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Step 3: +subpixel  (step2에 subpixel=True 추가)
+# ══════════════════════════════════════════════════════════════════════════════
+
+def run_step3(gray0):
+    OUT_DIR = os.path.join(STEPWISE_DIR, 'step3_subpixel')
+    os.makedirs(OUT_DIR, exist_ok=True)
+
+    print("step2 / step3(subpixel) 파이프라인 실행 중 (frame0)...")
+    xy0_2, desc0_2, ang0_2, sig0_2, ss_2, xy_det_2, sigs_det_2, oct_2, s_2 = \
+        _pipeline(gray0, ori_gauss=True, edge_kps=True, subpixel=False)
+    xy0_3, desc0_3, ang0_3, sig0_3, ss_3, xy_det_3, sigs_det_3, oct_3, s_3 = \
+        _pipeline(gray0, ori_gauss=True, edge_kps=True, subpixel=True)
+    print(f"  step2 kps: {len(xy0_2)}  step3 kps: {len(xy0_3)}")
+
+    xy_q0, hr0 = _quality_info(gray0)
+    _lookup_hess(xy0_2, xy_q0, hr0)
+    _lookup_hess(xy0_3, xy_q0, hr0)
+
+    # 조건 목록: (cname, img_b, T_c, is_rot, dof)
+    conditions = []
+    for f in (1.5, 2.0, 3.0):
+        img_b, T_c = downscaled_copy(gray0, f)
+        conditions.append((f"{f:.1f}x 축소", img_b, T_c, False, float(f)))
+    for a in (15, 30, 90):
+        img_b, T_c = rotated_copy(gray0, a)
+        conditions.append((f"{a}deg 회전", img_b, T_c, True, float(a)))
+
+    # 조건별 파이프라인 사전 실행 — cond_data[cname] = {'2': (...), '3': (...), 'T', 'is_rot', 'dof'}
+    print("\n  조건 이미지 파이프라인 실행 중...")
+    cond_data = {}
+    for cname, img_b, T_c, is_rot, dof in conditions:
+        xy_b2, desc_b2, ang_b2, sig_b2, *_ = \
+            _pipeline(img_b, ori_gauss=True, edge_kps=True, subpixel=False)
+        xy_b3, desc_b3, ang_b3, sig_b3, *_ = \
+            _pipeline(img_b, ori_gauss=True, edge_kps=True, subpixel=True)
+        cond_data[cname] = {
+            '2': (xy_b2, desc_b2, ang_b2, sig_b2),
+            '3': (xy_b3, desc_b3, ang_b3, sig_b3),
+            'T': T_c, 'is_rot': is_rot, 'dof': dof,
+        }
+        print(f"    {cname}: step2={len(xy_b2)} step3={len(xy_b3)}")
+
+    lines = [SEP,
+             "step3(A안): step2(ori_gauss+edge_kps) vs step3(+subpixel) — frame_000.jpg",
+             "  step2: rotate_grid=T, contrast_kps=T, ori_gauss=T, edge_kps=T, subpixel=F, 나머지=F",
+             "  step3: rotate_grid=T, contrast_kps=T, ori_gauss=T, edge_kps=T, subpixel=T, 나머지=F",
+             f"  contrast_thresh={CONTRAST_THR:.2f}  edge_ratio={EDGE_RATIO:.1f}",
+             SEP, ""]
+    lines.append(f"frame0 kps  — step2: {len(xy0_2)}  step3: {len(xy0_3)}")
+    lines.append("")
+
+    # ── [매칭] 6개 조건 × step2·step3 ─────────────────────────────────────────
+    print("\n[매칭] 6개 조건 × step2·step3 비교")
+    hdr = (f"  {'조건':<12}  {'s2_kps_a':>8}  {'s3_kps_a':>8}  "
+           f"{'s2_kps_b':>8}  {'s3_kps_b':>8}  "
+           f"{'s2_m':>5}  {'s2_ok':>5}  {'s2_prec':>7}  "
+           f"{'s3_m':>5}  {'s3_ok':>5}  {'s3_prec':>7}")
+    lines += [SEP2, "[매칭] 6개 조건 비교 (step2 vs step3)", hdr, "  " + "-"*106]
+
+    csv_rows = []
+    match_data = {}   # cname → (m2, ok2, m3, ok3)
+
+    for cname, img_b, T_c, is_rot, dof in conditions:
+        cd = cond_data[cname]
+        xy_b2, desc_b2, ang_b2, sig_b2 = cd['2']
+        xy_b3, desc_b3, ang_b3, sig_b3 = cd['3']
+
+        m2  = ratio_test_match(desc0_2, desc_b2)
+        m3  = ratio_test_match(desc0_3, desc_b3)
+        ok2 = correct_matches(xy0_2, xy_b2, m2, T_c) if len(m2) else np.zeros(0, bool)
+        ok3 = correct_matches(xy0_3, xy_b3, m3, T_c) if len(m3) else np.zeros(0, bool)
+        n_m2, n_o2 = len(m2), int(ok2.sum())
+        n_m3, n_o3 = len(m3), int(ok3.sum())
+        p2 = ok2.mean() if len(ok2) else 0.0
+        p3 = ok3.mean() if len(ok3) else 0.0
+
+        lines.append(
+            f"  {cname:<12}  {len(xy0_2):>8}  {len(xy0_3):>8}  "
+            f"{len(xy_b2):>8}  {len(xy_b3):>8}  "
+            f"{n_m2:>5}  {n_o2:>5}  {p2:>7.1%}  "
+            f"{n_m3:>5}  {n_o3:>5}  {p3:>7.1%}")
+        print(f"  {cname:<12}: step2={p2:.1%}({n_o2}/{n_m2})  step3={p3:.1%}({n_o3}/{n_m3})")
+        csv_rows.append(('step2_ori_gauss_edge', cname, len(xy0_2), len(xy_b2), n_m2, n_o2, p2))
+        csv_rows.append(('step3_subpixel',       cname, len(xy0_3), len(xy_b3), n_m3, n_o3, p3))
+        match_data[cname] = (m2, ok2, m3, ok3)
+    lines.append("")
+
+    _write_csv(OUT_DIR, 'step3_matches.csv', csv_rows,
+               ['version', 'condition', 'kps_a', 'kps_b', 'matches', 'correct', 'precision'])
+
+    # ── [2] 방향 애매함 ────────────────────────────────────────────────────────
+    print("\n[2] 방향 애매함")
+    ab2, tb2, nb2 = _ambiguous_ratio(ss_2, xy_det_2, sigs_det_2, oct_2, s_2, ori_gauss=True)
+    ab3, tb3, nb3 = _ambiguous_ratio(ss_3, xy_det_3, sigs_det_3, oct_3, s_3, ori_gauss=True)
+    lines += [SEP2, "[2] 방향 애매한 kp 비율 (2번째 봉우리 >= 80%)",
+              f"  step2 : 전체={tb2}  애매={nb2}  비율={ab2:.1%}",
+              f"  step3 : 전체={tb3}  애매={nb3}  비율={ab3:.1%}", ""]
+    print(f"  step2: {nb2}/{tb2}={ab2:.1%}  step3: {nb3}/{tb3}={ab3:.1%}")
+
+    # ── [1] 방향 추정 정확도 ────────────────────────────────────────────────────
+    print("\n[1] 방향 추정 정확도")
+    lines += [SEP2, "[1] 방향 추정 정확도 (재검출 쌍 기준)",
+              f"  {'조건':<12}  {'버전':>6}  {'쌍':>6}  {'±10°':>7}  {'중앙오차':>8}  {'desc거리':>8}"]
+
+    for cname, img_b, T_c, is_rot, dof in conditions:
+        cd = cond_data[cname]
+        exp_r = np.deg2rad(dof) if is_rot else 0.0
+        for vtag, xy0_v, ang0_v, sig0_v, sidx in [
+            ("step2", xy0_2, ang0_2, sig0_2, '2'),
+            ("step3", xy0_3, ang0_3, sig0_3, '3'),
+        ]:
+            xy_bv, desc_bv, ang_bv, sig_bv = cd[sidx]
+            desc0_v = desc0_2 if vtag == "step2" else desc0_3
+            ia, ib = _find_reproj_pairs(xy0_v, sig0_v, xy_bv, sig_bv, T_c)
+            if len(ia) == 0:
+                lines.append(f"  {cname:<12}  {vtag:>6}  재검출 쌍 없음")
+                continue
+            errs    = circ_err((ang_bv[ib] - ang0_v[ia]) % (2*np.pi), exp_r)
+            pct10   = float((np.rad2deg(errs) < 10).mean())
+            med_err = float(np.rad2deg(np.median(errs)))
+            dd = np.linalg.norm(desc0_v[ia].astype(np.float64)
+                                - desc_bv[ib].astype(np.float64), axis=1)
+            lines.append(f"  {cname:<12}  {vtag:>6}  {len(ia):>6}쌍  "
+                         f"{pct10:>7.1%}  {med_err:>7.1f}°  {dd.mean():>8.3f}")
+            print(f"  [{cname} {vtag}] 쌍={len(ia)}, ±10°={pct10:.1%}, 중앙={med_err:.1f}°")
+    lines.append("")
+
+    # ── [오답분류] 6개 조건 × 2버전 ───────────────────────────────────────────
+    print("\n[오답분류] 오답 분류 (a)방향오차>10° vs (b)방향OK·위치오류")
+    cls_lines  = []
+    dist_lines = []
+    scale_lines = []
+
+    for cname, img_b, T_c, is_rot, dof in conditions:
+        cd = cond_data[cname]
+        m2, ok2, m3, ok3 = match_data[cname]
+        exp_ang = np.deg2rad(dof) if is_rot else 0.0
+
+        for vtag, m, ok, ang0_v, xy0_v, sig0_v, sidx in [
+            ("step2", m2, ok2, ang0_2, xy0_2, sig0_2, '2'),
+            ("step3", m3, ok3, ang0_3, xy0_3, sig0_3, '3'),
+        ]:
+            xy_bv, desc_bv, ang_bv, sig_bv = cd[sidx]
+            ng = m[~ok]
+            if len(ng) == 0:
+                cls_lines.append(f"  {cname:<12}  {vtag:>6}  오답 없음")
+                dist_lines.append(f"  {cname:<12}  {vtag:>6}  —")
+                if not is_rot:
+                    scale_lines.append(f"  {cname:<12}  {vtag:>6}  —")
+                continue
+
+            ang_a_ng = ang0_v[ng[:, 0]]
+            ang_b_ng = ang_bv[ng[:, 1]]
+            err_ng   = circ_err((ang_b_ng - ang_a_ng) % (2*np.pi), exp_ang)
+            cat_a = np.rad2deg(err_ng) > 10   # (a) 방향 오차 큼
+            cat_b = ~cat_a                     # (b) 방향 OK, 위치 오류
+
+            cls_lines.append(
+                f"  {cname:<12}  {vtag:>6}  ng={len(ng):>4}  "
+                f"(a)={cat_a.sum():>4}({cat_a.mean():>5.1%})  "
+                f"(b)={cat_b.sum():>4}({cat_b.mean():>5.1%})")
+            print(f"  [{cname} {vtag}] ng={len(ng)}, "
+                  f"(a)={cat_a.sum()}({cat_a.mean():.1%}), (b)={cat_b.sum()}({cat_b.mean():.1%})")
+
+            # (b) 거리 분포
+            if cat_b.sum() > 0:
+                ng_b = ng[cat_b]
+                n_b  = cat_b.sum()
+                ph   = np.c_[xy0_v[ng_b[:, 0]], np.ones(n_b)] @ T_c.T
+                proj = ph[:, :2] / ph[:, 2:3]
+                dists = np.linalg.norm(proj - xy_bv[ng_b[:, 1]], axis=1)
+                b0 = (dists < 4).mean()
+                b1 = ((dists >= 4)  & (dists < 8)).mean()
+                b2 = ((dists >= 8)  & (dists < 20)).mean()
+                b3 = (dists >= 20).mean()
+                dist_lines.append(
+                    f"  {cname:<12}  {vtag:>6}  n={n_b:>4}  "
+                    f"2~4:{b0:>6.1%}  4~8:{b1:>6.1%}  8~20:{b2:>6.1%}  20+:{b3:>6.1%}")
+
+                if not is_rot:
+                    sa  = sig0_v[ng_b[:, 0]]
+                    sb_ = sig_bv[ng_b[:, 1]]
+                    ratios      = sb_ / (sa + 1e-12)
+                    expected_r  = 1.0 / dof
+                    off_rate    = float((np.abs(ratios / expected_r - 1) > 0.1).mean())
+                    scale_lines.append(
+                        f"  {cname:<12}  {vtag:>6}  n={n_b:>4}  scale_off={off_rate:>6.1%}")
+            else:
+                dist_lines.append(f"  {cname:<12}  {vtag:>6}  (b)=0")
+                if not is_rot:
+                    scale_lines.append(f"  {cname:<12}  {vtag:>6}  (b)=0")
+
+    lines += [SEP2,
+              "[오답분류] 6개 조건 (a) 방향오차>10°  (b) 방향OK·위치오류"]
+    lines += cls_lines
+    lines += ["", SEP2,
+              "[B거리] (b) 위치오류의 정답 위치 대비 거리 분포 (2~4 / 4~8 / 8~20 / 20+px)"]
+    lines += dist_lines
+    lines += ["", SEP2,
+              "[B스케일] (b) 중 scale 기댓값 ±10% 초과 비율 (downscale 조건만)"]
+    lines += scale_lines
+    lines.append("")
+
+    # ── [scale] sigma_b/sigma_a 분포 ─────────────────────────────────────────
+    print("\n[scale] sigma 비율 분포")
+    lines += [SEP2, "[scale] 재검출 쌍의 sigma_b/sigma_a 분포 (scale_tol=2.0)",
+              f"  {'배율':>5}  {'버전':<6}  {'쌍':>5}  {'기댓':>6}  {'평균':>6}  {'중앙':>6}  "
+              f"{'std':>5}  {'<기댓-10%':>10}  {'기댓±10%':>9}  {'>기댓+10%':>10}"]
+    _section_sigma(gray0, xy0_2, sig0_2, True, True, False, "step2", lines)
+    _section_sigma(gray0, xy0_3, sig0_3, True, True, True,  "step3", lines)
+    lines.append("")
+
+    _write_txt(OUT_DIR, 'diag.txt', lines)
+    print(f"\n완료 → {OUT_DIR}/diag.txt")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -793,11 +1010,11 @@ def run_step2(gray0):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='E1b A안 단계별 진단')
-    parser.add_argument('--step', type=int, required=True, choices=[0, 1, 2],
-                        help='0=baseline, 1=ori_gauss, 2=edge_kps')
+    parser.add_argument('--step', type=int, required=True, choices=[0, 1, 2, 3],
+                        help='0=baseline, 1=ori_gauss, 2=edge_kps, 3=subpixel')
     args = parser.parse_args()
 
     gray0 = cv2.imread(FRAME0, cv2.IMREAD_GRAYSCALE)
     assert gray0 is not None, f"프레임을 읽을 수 없음: {FRAME0}"
 
-    {0: run_step0, 1: run_step1, 2: run_step2}[args.step](gray0)
+    {0: run_step0, 1: run_step1, 2: run_step2, 3: run_step3}[args.step](gray0)

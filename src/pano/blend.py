@@ -1,25 +1,78 @@
-# blend.py — 알파 블렌딩 (선형 램프 밴드)
+# blend.py — 선형 알파 램프 블렌딩
 import numpy as np
 
 
-def alpha_blend(
-    img_a: np.ndarray,
-    mask_a: np.ndarray,
-    img_b: np.ndarray,
-    mask_b: np.ndarray,
-    band_width: int = 50,
-) -> np.ndarray:
+def alpha_blend(img_a, mask_a, img_b, mask_b, band_width=50):
     """
     두 왜핑 이미지를 겹치는 영역에서 선형 알파 블렌딩.
+
+    overlap의 각 행에서 img_a 쪽 경계부터 img_b 쪽 경계까지 x 좌표를 기준으로
+    알파(α_a)가 1→0으로 선형 감소하는 맵을 계산한다. band_width는 전이 구간의 폭.
 
     Parameters
     ----------
     img_a, img_b   : (H, W, 3) uint8
     mask_a, mask_b : (H, W)   bool
-    band_width     : 블렌딩 경계 폭 (픽셀). 0 이면 단순 덮어쓰기.
+    band_width     : int | 'whole'
+        0       — hard seam: overlap에서 img_b가 img_a를 덮어씀
+        'whole' — overlap 전체 폭에 걸쳐 선형 램프
+        N > 0   — overlap 중심선을 기준으로 N픽셀 폭 전이 구간
 
     Returns
     -------
     blended : (H, W, 3) uint8
     """
-    raise NotImplementedError
+    H, W   = img_a.shape[:2]
+    out    = np.zeros_like(img_a)
+
+    only_a  = mask_a & ~mask_b
+    only_b  = ~mask_a & mask_b
+    overlap = mask_a & mask_b
+
+    out[only_a] = img_a[only_a]
+    out[only_b] = img_b[only_b]
+
+    if not overlap.any():
+        return out
+
+    if band_width == 0:
+        # hard seam: B가 overlap을 덮어씀
+        out[overlap] = img_b[overlap]
+        return out
+
+    # 행마다 overlap 범위 [x_left, x_right] 계산
+    alpha_a = np.zeros((H, W), dtype=np.float32)
+    col_idx = np.arange(W, dtype=np.float32)
+
+    for r in range(H):
+        row_ov = overlap[r]
+        if not row_ov.any():
+            continue
+        cols = np.where(row_ov)[0]
+        x_left  = float(cols[0])
+        x_right = float(cols[-1])
+        span    = x_right - x_left
+        if span == 0:
+            alpha_a[r, cols] = 0.5
+            continue
+
+        if band_width == 'whole':
+            # overlap 전체 폭에 걸쳐 1→0
+            t = (col_idx[cols] - x_left) / span      # 0→1
+            alpha_a[r, cols] = 1.0 - t
+        else:
+            # overlap 중심선을 기준으로 band_width 픽셀 폭 전이
+            x_mid  = (x_left + x_right) * 0.5
+            half_b = band_width * 0.5
+            x_lo   = x_mid - half_b
+            x_hi   = x_mid + half_b
+            # alpha_a: left of x_lo → 1, right of x_hi → 0, 전이 구간 선형
+            t = np.clip((col_idx[cols] - x_lo) / max(band_width, 1), 0.0, 1.0)
+            alpha_a[r, cols] = 1.0 - t
+
+    # 블렌딩 적용
+    a  = alpha_a[overlap][..., None].astype(np.float32)
+    blended = (img_a[overlap].astype(np.float32) * a +
+               img_b[overlap].astype(np.float32) * (1.0 - a))
+    out[overlap] = np.clip(blended, 0, 255).astype(np.uint8)
+    return out

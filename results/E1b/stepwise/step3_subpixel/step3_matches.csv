@@ -1,0 +1,13 @@
+version,condition,kps_a,kps_b,matches,correct,precision
+step2_ori_gauss_edge,1.5x 축소,461,279,193,168,0.8705
+step3_subpixel,1.5x 축소,398,223,154,145,0.9416
+step2_ori_gauss_edge,2.0x 축소,461,191,148,137,0.9257
+step3_subpixel,2.0x 축소,398,160,119,114,0.9580
+step2_ori_gauss_edge,3.0x 축소,461,117,90,81,0.9000
+step3_subpixel,3.0x 축소,398,96,73,65,0.8904
+step2_ori_gauss_edge,15deg 회전,461,488,263,223,0.8479
+step3_subpixel,15deg 회전,398,403,223,213,0.9552
+step2_ori_gauss_edge,30deg 회전,461,476,289,250,0.8651
+step3_subpixel,30deg 회전,398,402,249,242,0.9719
+step2_ori_gauss_edge,90deg 회전,461,339,315,307,0.9746
+step3_subpixel,90deg 회전,398,294,259,254,0.9807

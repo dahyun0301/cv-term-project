@@ -446,3 +446,9 @@ frame0 kps: step1=1515 → step2=461
 근거: step2 이후 1.5×(87.0%)가 2×(92.6%)보다 낮은 역전이 baseline부터 계속 남아 있다. scale 비율이 기댓값 ±10% 안에 드는 key point 쌍이 1.5× 53.5%, 3× 48.7%로 2×(65.0%)보다 낮다. 2×는 octave와 정확히 맞지만 1.5×와 3×는 scale level 사이에 걸려 key point scale이 이웃 level로 어긋난다(1.5×에서 0.758로 잡힌 쌍 54개). 또 30°의 남은 오답 39개 중 95%가 orientation은 맞고 위치가 틀린 경우다.
 참고: 폐기한 탐색 실행(gradient 버그 상태)에서 subpixel을 넣어 본 적이 있다.
 예측: scale이 level 사이 값으로 보정되어 1.5×와 3×의 scale ±10% 안 비율이 오르고, 1.5× precision이 2× 이상으로 올라 역전이 해소될 것이다. 2×는 이미 octave와 맞아 변화가 작을 것이다. 위치가 sub-pixel로 보정되어 2px 기준을 통과하는 정답이 늘고, 특히 interpolation으로 만든 rotation pair에서 정답이 늘 것이다. 보정 후 contrast threshold를 다시 적용해 key point 수는 소폭 줄 것이다.
+
+### ablation 예측 (실행 전)
+최종본: baseline + ori_gauss + edge_kps + subpixel. 하나씩 빼서 6개 조건의 정답 수와 precision 변화를 본다.
+- ori_gauss 제거: rotation(15°, 30°)의 정답 수가 줄고 precision이 소폭 낮아질 것이다. downscale은 변화가 작을 것이다.
+- edge_kps 제거: edge key point가 돌아와 정답 수는 크게 늘지만, 30°와 downscale에서 precision이 크게 떨어질 것이다. 셋 중 precision 하락이 가장 클 것이다.
+- subpixel 제거: 1.5×와 3×의 precision이 떨어져 1.5× < 2× 역전이 다시 커지고, rotation precision도 위치 오차로 낮아질 것이다.

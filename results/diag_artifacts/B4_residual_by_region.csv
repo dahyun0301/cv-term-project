@@ -1,0 +1,5 @@
+pair,region,n_matches,n_inliers,mean_all_px,median_all_px,mean_inlier_px,median_inlier_px
+0-1,sculpture,113,87,22.58,1.48,1.31,1.22
+0-1,background,1,0,840.14,840.14,N/A,N/A
+1-2,sculpture,115,96,29.92,1.33,1.23,1.12
+1-2,background,47,35,18.31,0.85,0.82,0.67

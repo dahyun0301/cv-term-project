@@ -1,0 +1,9 @@
+section,metric,value,unit
+A3,pillar_shift_cross_corr,77,px
+A3,inter_pillar_spacing_autocorr,92,px
+A3,shift_in_pillar_widths,0.837,pillar_widths
+C7,crane_jib_angle_frame0,-64.7,deg
+C7,crane_jib_angle_frame1,-0.0,deg
+C7,crane_jib_angle_diff,64.7,deg
+C7,building_corner_dx,505.6,px
+C7,building_corner_dy,35.33,px

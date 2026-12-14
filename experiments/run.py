@@ -723,20 +723,7 @@ def run_e3():
     ckpt_path = CHECKPOINTS_PATH  # E3 평가는 checkpoints.json 5점만 사용
     with open(ckpt_path, encoding='utf-8') as f:
         ckpt_data = json.load(f)
-    corr     = np.array(ckpt_data['0-1'], dtype=np.float64)
-    ckpt_src = corr[:, :2]
-    ckpt_dst = corr[:, 2:]
-    print(f"E3: 체크포인트 {len(corr)}점 ({os.path.basename(ckpt_path)})")
-
-    # SIFT 매칭 (H 추정용)
-    gray0 = load_gray(FRAME0)
-    gray1 = load_gray(FRAME1)
-    xy0, d0 = sift(gray0, **SIFT_FINAL_FLAGS)
-    xy1, d1 = sift(gray1, **SIFT_FINAL_FLAGS)
-    matches = ratio_test_match(d0, d1, ratio=RATIO_DEFAULT)
-    src_pts = xy0[matches[:, 0]]
-    dst_pts = xy1[matches[:, 1]]
-    print(f"  SIFT 매칭 {len(matches)}개")
+    print(f"E3: 체크포인트 로드 ({os.path.basename(ckpt_path)})")
 
     # 4 조건: normalize x refit (기본값에 의존하지 않고 명시적으로 전달)
     conditions = [
@@ -746,34 +733,63 @@ def run_e3():
         ("norm=T refit=T (코드 기본)", True,  True),
     ]
 
-    rows = []
-    fallback_count = 0
-    print(f"\n  {'조건':<27} {'inlier':>7} {'ckpt mean':>10} {'ckpt max':>10}")
-    print("  " + "-" * 57)
-    for label, normalize, refit in conditions:
-        H_est, inliers = ransac(src_pts, dst_pts,
-                                n_iter=RANSAC_ITERS, tau=RANSAC_TAU, seed=0,
-                                normalize=normalize,   # 명시적 -- 기본값에 의존 금지
-                                refit=refit)           # 명시적 -- 기본값에 의존 금지
-        if inliers.sum() == 0:
-            fallback_count += 1
-        errs     = reproj_error(H_est, ckpt_src, ckpt_dst)
-        mean_e   = float(errs.mean())
-        max_e    = float(errs.max())
-        n_inlier = int(inliers.sum())
-        rows.append((label, normalize, refit, n_inlier, mean_e, max_e))
-        print(f"  {label:<27} {n_inlier:>7} {mean_e:>10.3f} {max_e:>10.3f}")
+    # 평가 쌍: (pair 이름, frame A 경로, frame B 경로)
+    pair_list = [
+        ("0-1", FRAME0, FRAME1),
+        ("1-2", FRAME1, FRAME2),
+    ]
 
-    if fallback_count > 0:
-        print(f"  [경고] RANSAC fallback {fallback_count}회 발동 (inlier=0 조건)")
+    rows = []
+    total_fallback = 0
+
+    for pair_key, frame_a, frame_b in pair_list:
+        if pair_key not in ckpt_data:
+            print(f"  {pair_key}: 체크포인트 없음 — 건너뜀")
+            continue
+        corr     = np.array(ckpt_data[pair_key], dtype=np.float64)
+        ckpt_src = corr[:, :2]
+        ckpt_dst = corr[:, 2:]
+
+        gray_a = load_gray(frame_a)
+        gray_b = load_gray(frame_b)
+        xy_a, d_a = sift(gray_a, **SIFT_FINAL_FLAGS)
+        xy_b, d_b = sift(gray_b, **SIFT_FINAL_FLAGS)
+        matches = ratio_test_match(d_a, d_b, ratio=RATIO_DEFAULT)
+        src_pts = xy_a[matches[:, 0]]
+        dst_pts = xy_b[matches[:, 1]]
+        print(f"\n  pair {pair_key}: {len(corr)}점 체크포인트  SIFT 매칭 {len(matches)}개")
+        print(f"  {'조건':<27} {'inlier':>7} {'ckpt mean':>10} {'ckpt max':>10}")
+        print("  " + "-" * 57)
+
+        fallback_count = 0
+        for label, normalize, refit in conditions:
+            H_est, inliers = ransac(src_pts, dst_pts,
+                                    n_iter=RANSAC_ITERS, tau=RANSAC_TAU, seed=0,
+                                    normalize=normalize,
+                                    refit=refit)
+            if inliers.sum() == 0:
+                fallback_count += 1
+                total_fallback += 1
+            errs     = reproj_error(H_est, ckpt_src, ckpt_dst)
+            mean_e   = float(errs.mean())
+            max_e    = float(errs.max())
+            n_inlier = int(inliers.sum())
+            rows.append((pair_key, label, normalize, refit, n_inlier, mean_e, max_e, fallback_count))
+            print(f"  {label:<27} {n_inlier:>7} {mean_e:>10.3f} {max_e:>10.3f}")
+
+        if fallback_count > 0:
+            print(f"  [경고] pair {pair_key}: RANSAC fallback {fallback_count}회 발동")
+
+    if total_fallback > 0:
+        print(f"\n  [경고] 전체 fallback {total_fallback}회")
 
     csv_path = os.path.join(out_dir, 'e3_homography.csv')
     with open(csv_path, 'w', newline='', encoding='utf-8') as f:
         wr = csv.writer(f)
-        wr.writerow(['condition', 'normalize', 'refit', 'n_inlier',
+        wr.writerow(['pair', 'condition', 'normalize', 'refit', 'n_inlier',
                      'ckpt_mean_px', 'ckpt_max_px', 'fallback_count'])
-        for label, norm, ref, ni, me, xe in rows:
-            wr.writerow([label, norm, ref, ni, f"{me:.4f}", f"{xe:.4f}", fallback_count])
+        for pair_key, label, norm, ref, ni, me, xe, fc in rows:
+            wr.writerow([pair_key, label, norm, ref, ni, f"{me:.4f}", f"{xe:.4f}", fc])
 
     print(f"\n결과 저장: {out_dir}/")
     print("  -> norm=F,refit=F(강의)와 norm=T,refit=T(기본값)의 ckpt 오차 차이를 확인할 것.")

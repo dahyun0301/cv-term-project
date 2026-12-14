@@ -42,6 +42,11 @@ def _alpha_map(mask_a, mask_b, band_width):
             # overlap 전체 폭에 걸쳐 1→0
             t = (col_idx[cols] - x_left) / span      # 0→1
             alpha_a[r, cols] = 1.0 - t
+        elif band_width == 0:
+            # hard seam at midpoint: x < x_mid → img_a, x >= x_mid → img_b
+            x_mid = (x_left + x_right) * 0.5
+            alpha_a[r, cols[col_idx[cols] < x_mid]] = 1.0
+            # x >= x_mid: alpha stays 0.0
         else:
             # overlap 중심선을 기준으로 band_width 픽셀 폭 전이
             x_mid  = (x_left + x_right) * 0.5
@@ -105,12 +110,7 @@ def alpha_blend(img_a, mask_a, img_b, mask_b, band_width=50):
     if not overlap.any():
         return out
 
-    if band_width == 0:
-        # hard seam: B가 overlap을 덮어씀
-        out[overlap] = img_b[overlap]
-        return out
-
-    # _alpha_map으로 alpha 계산
+    # _alpha_map으로 alpha 계산 (band_width=0도 포함 — midpoint step function)
     alpha_a = _alpha_map(mask_a, mask_b, band_width)
 
     # 블렌딩 적용

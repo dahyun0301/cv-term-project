@@ -576,3 +576,10 @@ first를 기준으로 하면 반대쪽 끝 프레임이 약 60도 떨어져 있�
 
 ### E9 parallax: Set 2
 옆으로 걸으면서 찍어 카메라가 평행 이동했고 1m 안에 가까운 물체가 있으므로, 깊이가 다른 물체들이 서로 다르게 움직인다. homography는 순수 회전이나 평면 장면에서만 성립하므로 하나의 homography로 장면 전체를 맞출 수 없다. RANSAC은 key point가 많은 먼 배경을 inlier로 고를 것이고, 가까운 물체와 바닥은 inlier에서 빠져 파노라마에서 이중으로 보이거나 어긋날 것이다. inlier ratio는 Set 1보다 낮고 reprojection error는 클 것이다.
+
+---
+
+## 2026-12-14 — E6/E3 버그 수정
+
+- **E6 band=0**: `alpha_blend`에서 overlap 전체를 img_b로 덮어 seam이 겹침 왼쪽 경계에 위치했으나, `seam_vis` 측정 위치(`x_mid`)와 불일치함. `_alpha_map`에 band=0 케이스를 추가해 행마다 겹침 중앙(`x_mid`)에서 img_a→img_b로 step 전환하도록 수정.
+- **E3**: `'0-1'` 쌍만 평가하던 것을 `'0-1'`과 `'1-2'` 두 쌍으로 확장, CSV에 `pair` 열 추가.

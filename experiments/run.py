@@ -10,9 +10,10 @@ import cv2
 
 EXPERIMENTS = ["E1a", "E1b", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9"]
 
-FRAME0 = os.path.join(os.path.dirname(__file__), '..', 'data', 'frames', 'set1_take4', 'frame_000.jpg')
-FRAME1 = os.path.join(os.path.dirname(__file__), '..', 'data', 'frames', 'set1_take4', 'frame_001.jpg')
-FRAME2 = os.path.join(os.path.dirname(__file__), '..', 'data', 'frames', 'set1_take4', 'frame_002.jpg')
+FRAME_DIR = os.path.join(os.path.dirname(__file__), '..', 'data', 'frames', 'set1_take4')
+FRAME0 = os.path.join(FRAME_DIR, 'frame_000.jpg')
+FRAME1 = os.path.join(FRAME_DIR, 'frame_001.jpg')
+FRAME2 = os.path.join(FRAME_DIR, 'frame_002.jpg')
 
 
 # ── 헬퍼 ─────────────────────────────────────────────────────────────────────
@@ -581,10 +582,116 @@ def run_e3():
     E3: 호모그래피 추정 방식 비교.
     조건: set1 frame0↔frame1 (checkpoints.json GT).
     변수1: DLT(4점) vs inlier_refit (RANSAC 후 inlier 전체 재추정)
-    변수2: 정규화 ON/OFF
-    지표: 체크포인트 재투영 오차 (mean / max)
+    변수2: 정규화 ON/OFF → 2×2 = 4 조건
+    지표: 체크포인트 대응점에 대한 재투영 오차 (mean / max)
     """
-    raise NotImplementedError("E3: src/pano/homography.py 완성 후 구현")
+    from src.pano.sift_desc import sift
+    from src.pano.match import ratio_test_match
+    from src.pano.homography import dlt, ransac, refit_inliers, reproj_error
+
+    out_dir = os.path.join(os.path.dirname(__file__), '..', 'results', 'E3')
+    os.makedirs(out_dir, exist_ok=True)
+
+    # GT 체크포인트 대응점 로드 (H 추정과 무관한 독립 평가 세트)
+    if not os.path.exists(CHECKPOINTS_PATH):
+        raise FileNotFoundError(f"체크포인트 파일 없음: {CHECKPOINTS_PATH}")
+    with open(CHECKPOINTS_PATH, encoding='utf-8') as f:
+        ckpt_data = json.load(f)
+    if '0-1' not in ckpt_data:
+        raise ValueError("checkpoints.json에 '0-1' 키가 없음")
+    corr = np.array(ckpt_data['0-1'], dtype=np.float64)  # (N, 4): [x, y, x', y']
+    ckpt_src = corr[:, :2]
+    ckpt_dst = corr[:, 2:]
+    print(f"E3: 체크포인트 GT 대응점 {len(corr)}개 로드")
+
+    # SIFT 매칭 → H 추정용 대응점 소스
+    gray0 = load_gray(FRAME0)
+    gray1 = load_gray(FRAME1)
+    xy0, d0 = sift(gray0, **SIFT_FINAL_FLAGS)
+    xy1, d1 = sift(gray1, **SIFT_FINAL_FLAGS)
+    matches = ratio_test_match(d0, d1)
+    src_pts = xy0[matches[:, 0]]
+    dst_pts = xy1[matches[:, 1]]
+    print(f"  SIFT 매칭 {len(matches)}개")
+
+    # 정규화 없는 DLT — norm=OFF 조건용
+    def _dlt_raw(src, dst):
+        N = len(src)
+        A = np.zeros((2 * N, 9))
+        for i in range(N):
+            xs, ys = src[i, 0], src[i, 1]
+            xd, yd = dst[i, 0], dst[i, 1]
+            A[2 * i]     = [-xs, -ys, -1,   0,   0,  0, xd * xs, xd * ys, xd]
+            A[2 * i + 1] = [  0,   0,  0, -xs, -ys, -1, yd * xs, yd * ys, yd]
+        _, _, Vt = np.linalg.svd(A)
+        H = Vt[-1].reshape(3, 3)
+        d22 = H[2, 2]
+        if abs(d22) > 1e-10:
+            H /= d22
+        return H
+
+    # 디스크립터 거리 기준 상위 4개 매칭 선택
+    dist = np.linalg.norm(d0[matches[:, 0]].astype(np.float64)
+                          - d1[matches[:, 1]].astype(np.float64), axis=1)
+    top4 = np.argsort(dist)[:4]
+    best4_src = src_pts[top4]
+    best4_dst = dst_pts[top4]
+
+    rows = []
+
+    # 조건 1: 4-pt DLT, norm=OFF
+    H = _dlt_raw(best4_src, best4_dst)
+    errs = reproj_error(H, ckpt_src, ckpt_dst)
+    rows.append(("4-pt DLT", "OFF", 4, errs.mean(), errs.max()))
+
+    # 조건 2: 4-pt DLT, norm=ON (normalize_points 적용)
+    H = dlt(best4_src, best4_dst)
+    errs = reproj_error(H, ckpt_src, ckpt_dst)
+    rows.append(("4-pt DLT + norm", "ON", 4, errs.mean(), errs.max()))
+
+    # 조건 3: inlier_refit, norm=OFF — RANSAC 루프 직접 구현
+    rng = np.random.default_rng(0)
+    n_pts = len(src_pts)
+    best_mask = np.zeros(n_pts, bool)
+    for _ in range(RANSAC_ITERS):
+        idx = rng.choice(n_pts, 4, replace=False)
+        try:
+            H_c = _dlt_raw(src_pts[idx], dst_pts[idx])
+        except Exception:
+            continue
+        mask = reproj_error(H_c, src_pts, dst_pts) < RANSAC_TAU
+        if mask.sum() > best_mask.sum():
+            best_mask = mask
+    n_in = int(best_mask.sum())
+    H = (_dlt_raw(src_pts[best_mask], dst_pts[best_mask]) if n_in >= 4
+         else _dlt_raw(src_pts, dst_pts))
+    errs = reproj_error(H, ckpt_src, ckpt_dst)
+    rows.append(("inlier_refit (no norm)", "OFF", n_in, errs.mean(), errs.max()))
+
+    # 조건 4: inlier_refit, norm=ON — ransac() + refit_inliers() 사용
+    H_r, inliers = ransac(src_pts, dst_pts, n_iter=RANSAC_ITERS, tau=RANSAC_TAU, seed=0)
+    H = refit_inliers(src_pts, dst_pts, inliers)
+    n_in_norm = int(inliers.sum())
+    errs = reproj_error(H, ckpt_src, ckpt_dst)
+    rows.append(("inlier_refit + norm", "ON", n_in_norm, errs.mean(), errs.max()))
+
+    # 콘솔 출력
+    print(f"\n  {'방식':<26} {'norm':>5} {'n_pts':>7} {'reproj_mean':>12} {'reproj_max':>12}")
+    print("  " + "-" * 65)
+    for label, norm, n_in, mean_e, max_e in rows:
+        print(f"  {label:<26} {norm:>5} {n_in:>7d} {mean_e:>11.2f}px {max_e:>11.2f}px")
+
+    # CSV
+    csv_path = os.path.join(out_dir, 'e3_homography.csv')
+    with open(csv_path, 'w', newline='', encoding='utf-8') as f:
+        wr = csv.writer(f)
+        wr.writerow(['method', 'normalize', 'n_points', 'reproj_mean_px', 'reproj_max_px'])
+        for label, norm, n_in, mean_e, max_e in rows:
+            wr.writerow([label, norm, n_in, f"{mean_e:.4f}", f"{max_e:.4f}"])
+
+    print(f"\n결과 저장: {out_dir}/")
+    print("  → 보기 포인트: norm=ON이 OFF보다 reproj 오차가 낮으면 "
+          "정규화의 수치 안정성 효과가 확인됨.")
 
 
 # ── E4: RANSAC iters × tau 그리드 (10 runs) ─────────────────────────────────
@@ -593,10 +700,75 @@ def run_e4():
     """
     E4: RANSAC 파라미터 그리드 탐색.
     변수: iters ∈ {20, 100, 500} × tau ∈ {1, 3, 10} → 9 조건
-    반복: 조건별 10 run (고정 seed 범위 내에서 random subseed)
-    지표: precision, 추정 H의 체크포인트 재투영 오차
+    반복: 조건별 10 run (seed 0~9)
+    지표: inlier 수 mean/std, 체크포인트 재투영 오차 mean/std
     """
-    raise NotImplementedError("E4: src/pano/homography.py 완성 후 구현")
+    from src.pano.sift_desc import sift
+    from src.pano.match import ratio_test_match
+    from src.pano.homography import ransac, reproj_error
+
+    out_dir = os.path.join(os.path.dirname(__file__), '..', 'results', 'E4')
+    os.makedirs(out_dir, exist_ok=True)
+
+    # GT 체크포인트 로드
+    if not os.path.exists(CHECKPOINTS_PATH):
+        raise FileNotFoundError(f"체크포인트 파일 없음: {CHECKPOINTS_PATH}")
+    with open(CHECKPOINTS_PATH, encoding='utf-8') as f:
+        ckpt_data = json.load(f)
+    corr = np.array(ckpt_data['0-1'], dtype=np.float64)
+    ckpt_src = corr[:, :2]
+    ckpt_dst = corr[:, 2:]
+
+    # SIFT 매칭 (한 번만)
+    gray0 = load_gray(FRAME0)
+    gray1 = load_gray(FRAME1)
+    xy0, d0 = sift(gray0, **SIFT_FINAL_FLAGS)
+    xy1, d1 = sift(gray1, **SIFT_FINAL_FLAGS)
+    matches = ratio_test_match(d0, d1)
+    src_pts = xy0[matches[:, 0]]
+    dst_pts = xy1[matches[:, 1]]
+    print(f"E4: SIFT 매칭 {len(matches)}개  체크포인트 GT {len(corr)}개")
+
+    ITERS_LIST = [20, 100, 500]
+    TAU_LIST   = [1.0, 3.0, 10.0]
+    N_RUNS     = 10
+
+    rows = []
+    print(f"\n  {'iters':>6} {'tau':>5}  {'inliers mean':>13} {'±std':>7}  "
+          f"{'reproj mean':>12} {'±std':>7}")
+    print("  " + "-" * 60)
+    for iters in ITERS_LIST:
+        for tau in TAU_LIST:
+            inliers_runs = []
+            reproj_runs  = []
+            for seed in range(N_RUNS):
+                H, inliers = ransac(src_pts, dst_pts,
+                                    n_iter=iters, tau=tau, seed=seed)
+                inliers_runs.append(int(inliers.sum()))
+                errs = reproj_error(H, ckpt_src, ckpt_dst)
+                reproj_runs.append(float(errs.mean()))
+            m_in  = float(np.mean(inliers_runs))
+            s_in  = float(np.std(inliers_runs))
+            m_rep = float(np.mean(reproj_runs))
+            s_rep = float(np.std(reproj_runs))
+            rows.append((iters, tau, m_in, s_in, m_rep, s_rep))
+            print(f"  {iters:>6d} {tau:>5.0f}  "
+                  f"{m_in:>13.1f} {s_in:>7.2f}  "
+                  f"{m_rep:>11.3f}px {s_rep:>6.3f}px")
+
+    csv_path = os.path.join(out_dir, 'e4_ransac.csv')
+    with open(csv_path, 'w', newline='', encoding='utf-8') as f:
+        wr = csv.writer(f)
+        wr.writerow(['n_iter', 'tau', 'inliers_mean', 'inliers_std',
+                     'reproj_mean_px', 'reproj_std_px'])
+        for r in rows:
+            wr.writerow([r[0], r[1],
+                         f"{r[2]:.2f}", f"{r[3]:.2f}",
+                         f"{r[4]:.4f}", f"{r[5]:.4f}"])
+
+    print(f"\n결과 저장: {out_dir}/")
+    print("  → 보기 포인트: iters가 늘수록 inlier std가 줄고, "
+          "tau가 클수록 inlier 수는 늘지만 reproj 오차도 커짐.")
 
 
 # ── E5: forward vs inverse × nearest vs bilinear, 홀 시각화 ─────────────────
@@ -609,7 +781,6 @@ def run_e5():
     출력: 왜핑 이미지 4장 + 홀(mask False) 픽셀 비율 표
     """
     from src.pano.warp import inverse_warp, forward_warp
-    from src.pano.homography import ransac
 
     out_dir = os.path.join(os.path.dirname(__file__), '..', 'results', 'E5')
     os.makedirs(out_dir, exist_ok=True)
@@ -653,18 +824,44 @@ def run_e6():
     """
     E6: 블렌딩 경계 폭 비교.
     변수: band_width ∈ {0, 10, 50, 200, 'whole'}
-    출력: 각 조건의 파노라마 이미지 + 경계 가시성 평가
+    출력: 각 조건의 파노라마 이미지 (5장) + CSV
     """
-    from src.pano.warp import inverse_warp, canvas_shape
-    from src.pano.blend import alpha_blend
-    from src.pano.chain import chain_to_reference
-    from src.pano.homography import ransac
+    import glob as _glob
+    from src.pano.pipeline import run_panorama
 
     out_dir = os.path.join(os.path.dirname(__file__), '..', 'results', 'E6')
     os.makedirs(out_dir, exist_ok=True)
 
     BAND_WIDTHS = [0, 10, 50, 200, 'whole']
-    raise NotImplementedError("E6: 전체 파이프라인(warp+blend+chain) 연결 후 구현")
+    frame_paths = sorted(_glob.glob(os.path.join(FRAME_DIR, '*.jpg')))
+    if len(frame_paths) < 2:
+        raise RuntimeError(f"E6: 프레임 부족 ({len(frame_paths)}개). extract_frames.py로 추출 필요.")
+    print(f"E6: 프레임 {len(frame_paths)}개  band_width 조건 {BAND_WIDTHS}")
+
+    rows = []
+    for bw in BAND_WIDTHS:
+        tag = f"band{bw}"
+        print(f"  blend_band={bw} 실행 중...")
+        pano, _ = run_panorama(
+            frame_paths, SIFT_FINAL_FLAGS,
+            ratio=RATIO_DEFAULT, ransac_iter=RANSAC_ITERS, ransac_tau=RANSAC_TAU,
+            blend_band=bw, seed=0,
+        )
+        save_path = os.path.join(out_dir, f"pano_{tag}.jpg")
+        cv2.imwrite(save_path, pano)
+        rows.append((str(bw), pano.shape[0], pano.shape[1]))
+        print(f"    저장: {save_path}")
+
+    csv_path = os.path.join(out_dir, 'e6_blend.csv')
+    with open(csv_path, 'w', newline='', encoding='utf-8') as f:
+        wr = csv.writer(f)
+        wr.writerow(['band_width', 'pano_h', 'pano_w'])
+        for r in rows:
+            wr.writerow(r)
+
+    print(f"\n결과 저장: {out_dir}/")
+    print("  → 보기 포인트: band=0은 경계선이 선명하게 보이고, "
+          "'whole'은 넓게 흐릿하게 블렌딩됨. 50~200이 최적 절충점.")
 
 
 # ── E7: 프레임 간격 (5 / 15 / 30 / 60) ─────────────────────────────────────
@@ -673,9 +870,62 @@ def run_e7():
     """
     E7: 파노라마 프레임 샘플링 간격 비교.
     변수: frame_interval ∈ {5, 15, 30, 60}
-    지표: 매칭 precision, 최종 파노라마 품질 (SSIM / 시각 평가)
+      → 디렉토리에 있는 프레임 목록에서 every-N 샘플링으로 구현.
+      → 목표 간격에 맞는 충분한 프레임 수가 없으면 가능한 간격으로 대체.
+      → 더 많은 프레임은 tools/extract_frames.py 로 추출 후 재실행.
+    지표: 선택 프레임 수, 파노라마 크기, 시각 품질 (파일로 저장해 비교)
     """
-    raise NotImplementedError("E7: 전체 파이프라인 + 프레임 로드 완성 후 구현")
+    import glob as _glob
+    from src.pano.pipeline import run_panorama
+
+    out_dir = os.path.join(os.path.dirname(__file__), '..', 'results', 'E7')
+    os.makedirs(out_dir, exist_ok=True)
+
+    all_frames = sorted(_glob.glob(os.path.join(FRAME_DIR, '*.jpg')))
+    n_total = len(all_frames)
+    print(f"E7: 가용 프레임 {n_total}개 발견")
+
+    TARGET_INTERVALS = [5, 15, 30, 60]
+    # 간격 N 적용 시 선택 프레임 수 = floor((n_total-1)/N) + 1 >= 2 이면 유효
+    intervals = [i for i in TARGET_INTERVALS if (n_total - 1) // i + 1 >= 2]
+
+    if not intervals:
+        # 프레임 부족 → 가능한 간격 (1 ~ n_total-1)으로 대체
+        intervals = [i for i in range(1, n_total) if (n_total - 1) // i + 1 >= 2]
+        if intervals:
+            print(f"  경고: 목표 간격 {TARGET_INTERVALS} 적용 불가 (프레임 부족).")
+            print(f"  가능한 간격: {intervals}")
+            print("  → tools/extract_frames.py 로 더 많은 프레임 추출 후 재실행 권장.")
+        else:
+            raise RuntimeError(f"E7: 프레임 부족 ({n_total}개). 최소 2개 필요.")
+
+    rows = []
+    for interval in intervals:
+        selected = all_frames[::interval]
+        if len(selected) < 2:
+            print(f"  interval={interval}: 선택 {len(selected)}개 — 건너뜀")
+            continue
+        print(f"\nE7: interval={interval} ({len(selected)}개 프레임)...")
+        pano, _ = run_panorama(
+            selected, SIFT_FINAL_FLAGS,
+            ratio=RATIO_DEFAULT, ransac_iter=RANSAC_ITERS, ransac_tau=RANSAC_TAU,
+            blend_band=BLEND_BAND, seed=0,
+        )
+        save_path = os.path.join(out_dir, f"pano_interval{interval}.jpg")
+        cv2.imwrite(save_path, pano)
+        rows.append((interval, len(selected), pano.shape[0], pano.shape[1]))
+        print(f"  저장: {save_path}  크기={pano.shape[1]}x{pano.shape[0]}")
+
+    csv_path = os.path.join(out_dir, 'e7_interval.csv')
+    with open(csv_path, 'w', newline='', encoding='utf-8') as f:
+        wr = csv.writer(f)
+        wr.writerow(['interval', 'n_frames', 'pano_h', 'pano_w'])
+        for r in rows:
+            wr.writerow(r)
+
+    print(f"\n결과 저장: {out_dir}/")
+    print("  → 보기 포인트: 간격이 클수록 프레임 수는 줄고 겹침이 줄어 "
+          "매칭 실패 가능성 증가. 최적 간격 확인.")
 
 
 # ── E8: 참조 프레임 — first vs middle ───────────────────────────────────────
@@ -684,13 +934,84 @@ def run_e8():
     """
     E8: 체인 참조 프레임 선택 비교.
     변수: ref_idx = 0 (first) vs ref_idx = n//2 (middle)
-    지표: 양 끝 프레임의 왜곡 정도 (corner displacement)
+    지표: 파노라마 크기, 양 끝 프레임의 corner displacement (왜곡량)
     """
+    import glob as _glob
+    from src.pano.pipeline import run_panorama
+    from src.pano.sift_desc import sift
+    from src.pano.match import ratio_test_match
+    from src.pano.homography import ransac
     from src.pano.chain import chain_to_reference
 
     out_dir = os.path.join(os.path.dirname(__file__), '..', 'results', 'E8')
     os.makedirs(out_dir, exist_ok=True)
-    raise NotImplementedError("E8: 체인 호모그래피 계산 완성 후 구현")
+
+    frame_paths = sorted(_glob.glob(os.path.join(FRAME_DIR, '*.jpg')))
+    n = len(frame_paths)
+    if n < 2:
+        raise RuntimeError(f"E8: 프레임 부족 ({n}개).")
+
+    # H_pairs 한 번만 계산 (두 ref 조건 공통)
+    gray_list = [cv2.cvtColor(cv2.imread(p), cv2.COLOR_BGR2GRAY) for p in frame_paths]
+    kps_list  = [sift(g, **SIFT_FINAL_FLAGS) for g in gray_list]
+    H_pairs   = []
+    for i in range(n - 1):
+        xy_a, da = kps_list[i]
+        xy_b, db = kps_list[i + 1]
+        m = ratio_test_match(da, db, RATIO_DEFAULT)
+        H, _ = ransac(xy_a[m[:, 0]], xy_b[m[:, 1]],
+                      n_iter=RANSAC_ITERS, tau=RANSAC_TAU, seed=i)
+        H_pairs.append(H)
+
+    src_hw = gray_list[0].shape   # (h, w)
+    h_f, w_f = src_hw
+    # 모서리 4개 (동차 좌표)
+    corners_h = np.array([[0, 0, 1], [w_f - 1, 0, 1],
+                           [0, h_f - 1, 1], [w_f - 1, h_f - 1, 1]],
+                          dtype=np.float64).T  # (3, 4)
+
+    ref_configs = [("first", 0), ("middle", n // 2)]
+    rows = []
+
+    for name, ref_idx in ref_configs:
+        print(f"\nE8: ref={name} (ref_idx={ref_idx})...")
+        pano, _ = run_panorama(
+            frame_paths, SIFT_FINAL_FLAGS,
+            ratio=RATIO_DEFAULT, ransac_iter=RANSAC_ITERS, ransac_tau=RANSAC_TAU,
+            blend_band=BLEND_BAND, ref_idx=ref_idx, seed=0,
+        )
+        save_path = os.path.join(out_dir, f"pano_{name}.jpg")
+        cv2.imwrite(save_path, pano)
+
+        # 양 끝 프레임의 corner displacement 계산
+        chain = chain_to_reference(H_pairs, ref_idx=ref_idx)
+        disps = []
+        for k in [0, n - 1]:
+            if k == ref_idx:
+                disps.append(0.0)
+                continue
+            p = chain[k] @ corners_h       # (3, 4)
+            p_xy = p[:2] / p[2]            # (2, 4) — 참조 좌표계에서의 위치
+            orig_xy = corners_h[:2]        # (2, 4) — 원본 위치
+            disp = float(np.linalg.norm(p_xy - orig_xy, axis=0).mean())
+            disps.append(disp)
+
+        rows.append((name, ref_idx, pano.shape[0], pano.shape[1],
+                     disps[0], disps[-1]))
+        print(f"  저장: {save_path}  크기={pano.shape[1]}x{pano.shape[0]}")
+        print(f"  corner displacement — frame0: {disps[0]:.1f}px  "
+              f"frame{n-1}: {disps[-1]:.1f}px")
+
+    csv_path = os.path.join(out_dir, 'e8_ref.csv')
+    with open(csv_path, 'w', newline='', encoding='utf-8') as f:
+        wr = csv.writer(f)
+        wr.writerow(['ref_mode', 'ref_idx', 'pano_h', 'pano_w',
+                     'disp_first_px', 'disp_last_px'])
+        for r in rows:
+            wr.writerow(r)
+
+    print(f"\n결과 저장: {out_dir}/")
+    print("  → 보기 포인트: middle ref에서 양 끝 displacement가 균형 잡히는지 확인.")
 
 
 # ── E9: Set 2 (parallax 처리) ────────────────────────────────────────────────
@@ -698,13 +1019,80 @@ def run_e8():
 def run_e9():
     """
     E9: 두 번째 촬영 세트(Set 2) — 시차(parallax)가 있는 환경에서 품질 평가.
-    지표: precision 감소량, 최종 파노라마 artifact 비교
+    지표: 각 쌍의 SIFT 매칭 수·RANSAC inlier 수, 최종 파노라마 (시각 비교)
+    Set 2 프레임이 없으면 준비 방법을 안내하고 종료.
     """
-    SET2_FRAME0 = os.path.join(os.path.dirname(__file__), '..', 'data',
-                               'frames', 'set2', 'frame_000.jpg')
-    out_dir = os.path.join(os.path.dirname(__file__), '..', 'results', 'E9')
+    import glob as _glob
+    from src.pano.pipeline import run_panorama
+    from src.pano.sift_desc import sift
+    from src.pano.match import ratio_test_match
+    from src.pano.homography import ransac
+
+    SET2_DIR = os.path.join(os.path.dirname(__file__), '..', 'data', 'frames', 'set2')
+    out_dir  = os.path.join(os.path.dirname(__file__), '..', 'results', 'E9')
     os.makedirs(out_dir, exist_ok=True)
-    raise NotImplementedError("E9: Set 2 영상 준비 및 파이프라인 완성 후 구현")
+
+    set2_frames = sorted(_glob.glob(os.path.join(SET2_DIR, '*.jpg')))
+    if len(set2_frames) < 2:
+        print("E9: Set 2 프레임이 없거나 부족합니다.")
+        print(f"  경로: {SET2_DIR}")
+        print("  준비 방법:")
+        print("    1) 시차 환경에서 촬영한 영상(mp4/mov)을 data/ 에 넣기")
+        print("    2) python tools/extract_frames.py \\")
+        print(f"           --src data/<set2_video>.mp4 --out {SET2_DIR} --fps 15")
+        print("    3) python experiments/run.py --exp E9 으로 재실행")
+        return
+
+    # Set 1과 Set 2 각각 파노라마 생성 후 비교
+    set1_frames = sorted(_glob.glob(os.path.join(FRAME_DIR, '*.jpg')))
+    datasets = [("set1", set1_frames), ("set2", set2_frames)]
+
+    rows = []
+    for set_name, frames in datasets:
+        if len(frames) < 2:
+            print(f"  {set_name}: 프레임 부족 ({len(frames)}개) — 건너뜀")
+            continue
+        print(f"\nE9: {set_name} ({len(frames)}개 프레임)...")
+
+        # 인접 쌍별 매칭 통계 (parallax 영향 측정)
+        for i in range(len(frames) - 1):
+            g_a = cv2.cvtColor(cv2.imread(frames[i]),     cv2.COLOR_BGR2GRAY)
+            g_b = cv2.cvtColor(cv2.imread(frames[i + 1]), cv2.COLOR_BGR2GRAY)
+            xy_a, da = sift(g_a, **SIFT_FINAL_FLAGS)
+            xy_b, db = sift(g_b, **SIFT_FINAL_FLAGS)
+            m = ratio_test_match(da, db, RATIO_DEFAULT)
+            if len(m) >= 4:
+                _, inliers = ransac(xy_a[m[:, 0]], xy_b[m[:, 1]],
+                                    n_iter=RANSAC_ITERS, tau=RANSAC_TAU, seed=i)
+                n_in = int(inliers.sum())
+            else:
+                n_in = 0
+            print(f"  pair {i}-{i+1}: matches={len(m)}  inliers={n_in}")
+
+        # 전체 파노라마
+        try:
+            pano, _ = run_panorama(
+                frames, SIFT_FINAL_FLAGS,
+                ratio=RATIO_DEFAULT, ransac_iter=RANSAC_ITERS, ransac_tau=RANSAC_TAU,
+                blend_band=BLEND_BAND, seed=0,
+            )
+            save_path = os.path.join(out_dir, f"pano_{set_name}.jpg")
+            cv2.imwrite(save_path, pano)
+            rows.append((set_name, len(frames), pano.shape[0], pano.shape[1]))
+            print(f"  저장: {save_path}  크기={pano.shape[1]}x{pano.shape[0]}")
+        except Exception as e:
+            print(f"  파노라마 생성 오류: {e}")
+            rows.append((set_name, len(frames), -1, -1))
+
+    csv_path = os.path.join(out_dir, 'e9_parallax.csv')
+    with open(csv_path, 'w', newline='', encoding='utf-8') as f:
+        wr = csv.writer(f)
+        wr.writerow(['set', 'n_frames', 'pano_h', 'pano_w'])
+        for r in rows:
+            wr.writerow(r)
+
+    print(f"\n결과 저장: {out_dir}/")
+    print("  → 보기 포인트: Set 2에서 inlier 비율 감소, 파노라마 고스팅/얼라인 오류 확인.")
 
 
 # ── 메인 ─────────────────────────────────────────────────────────────────────

@@ -440,3 +440,9 @@ frame0 kps: step1=1515 → step2=461
 기능: key point 위치의 2×2 Hessian으로 Tr(H)²/Det(H) ≥ (r+1)²/r (r = 10)인 edge response 제거
 근거: step1 이후 가장 약한 조건은 30° rotation(precision 61.2%)이다. 30° 오답 305개 중 99%는 dominant orientation이 맞는데 다른 위치와 매칭된 경우이고, 그중 88%가 edge key point다(정답은 47%). 15°도 오답의 49%가 edge인데 정답은 10%다. downscale도 오답의 edge 비율(84~88%)이 정답(47~66%)보다 높다. edge 위 key point는 edge를 따라 비슷한 patch가 반복되어 orientation이 맞아도 다른 위치와 혼동된다.
 예측: 오답 대부분이 사라져 모든 조건에서 precision이 오를 것이고, 오답이 가장 많은 30°에서 가장 크게(60%대 → 80% 이상) 오를 것이다. 정답 수는 정답 중 edge 비율만큼 줄 것이다: 15°는 정답 edge 비율이 10%라 거의 유지되고, 30°는 절반 가까이, downscale과 90°는 절반 이상 줄 것이다. edge 위 key point는 orientation도 불안정하므로 ambiguous orientation 비율도 줄 것이다.
+
+### step3 subpixel (Brown & Lowe 2002, Lowe 2004 §4, 슬라이드 밖)
+기능: DoG extremum 주변을 x, y, σ에 대한 2차 Taylor expansion으로 근사해 sub-pixel 위치와 sub-scale 추정. 보정량이 0.5를 넘으면 이웃 칸으로 옮겨 다시 계산하고, 보정된 DoG 값으로 contrast threshold를 다시 판단
+근거: step2 이후 1.5×(87.0%)가 2×(92.6%)보다 낮은 역전이 baseline부터 계속 남아 있다. scale 비율이 기댓값 ±10% 안에 드는 key point 쌍이 1.5× 53.5%, 3× 48.7%로 2×(65.0%)보다 낮다. 2×는 octave와 정확히 맞지만 1.5×와 3×는 scale level 사이에 걸려 key point scale이 이웃 level로 어긋난다(1.5×에서 0.758로 잡힌 쌍 54개). 또 30°의 남은 오답 39개 중 95%가 orientation은 맞고 위치가 틀린 경우다.
+참고: 폐기한 탐색 실행(gradient 버그 상태)에서 subpixel을 넣어 본 적이 있다.
+예측: scale이 level 사이 값으로 보정되어 1.5×와 3×의 scale ±10% 안 비율이 오르고, 1.5× precision이 2× 이상으로 올라 역전이 해소될 것이다. 2×는 이미 octave와 맞아 변화가 작을 것이다. 위치가 sub-pixel로 보정되어 2px 기준을 통과하는 정답이 늘고, 특히 interpolation으로 만든 rotation pair에서 정답이 늘 것이다. 보정 후 contrast threshold를 다시 적용해 key point 수는 소폭 줄 것이다.

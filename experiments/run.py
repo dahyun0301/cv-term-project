@@ -183,150 +183,244 @@ FRAME_INTERVAL = 15     # E7 기본 프레임 간격
 
 def run_e1a():
     """
-    E1a: Harris vs SIFT 검출기 비교.
-    둘 다 같은 기술자(최종 버전: 모든 플래그 True)를 붙여 비교.
-    조건: set1_take4 인접 프레임 쌍 + frame_000 대 1.5/2/3× 축소본.
+    E1a: Harris vs SIFT 검출기 비교 — 두 가지 설정.
+    (a) baseline : rotate_grid=True, contrast_kps=True (나머지 False)
+        → results/E1a/baseline/
+    (b) final    : SIFT_FINAL_FLAGS
+        → results/E1a/final/
+    각 설정에서 kps / 매칭 / correct matches(tol 2/4/6/8 px) × pair × detector.
+    그림: 정답(초록)/오답(빨강) 시각화 10장 + correct matches 막대그래프.
     """
     tools_dir = os.path.join(os.path.dirname(__file__), '..', 'tools')
     if tools_dir not in sys.path:
         sys.path.insert(0, tools_dir)
-    from test_pairs import downscaled_copy
+    from test_pairs import downscaled_copy, correct_matches
     from src.pano.sift_desc import sift, harris_sift
+    from src.pano.match import ratio_test_match
 
-    out_dir = os.path.join(os.path.dirname(__file__), '..', 'results', 'E1a')
-    os.makedirs(out_dir, exist_ok=True)
+    # ─ 설정 ─────────────────────────────────────────────────────────────────
+    # (a) baseline: 강의 필수 2가지만 ON
+    BASELINE_SIFT = dict(
+        rotate_grid=True, contrast_kps=True,
+        ori_gauss=False, edge_kps=False, subpixel=False,
+        trilinear=False, multi_ori=False, ori_parabola=False,
+        clip_desc=False, upsample=False,
+    )
+    # harris_sift가 받는 descriptor 플래그 (검출 무관 — rotate_grid/ori_gauss 등만)
+    BASELINE_HARRIS = dict(rotate_grid=True,
+                           ori_gauss=False, trilinear=False,
+                           multi_ori=False, ori_parabola=False, clip_desc=False)
+    # (b) final: SIFT_FINAL_FLAGS
+    FINAL_SIFT   = SIFT_FINAL_FLAGS
+    FINAL_HARRIS = dict(rotate_grid=True, ori_gauss=True,  # SIFT_FINAL_FLAGS의 descriptor 플래그
+                        trilinear=False, multi_ori=False, ori_parabola=False, clip_desc=False)
 
-    # 최종 버전 플래그 (⑦ upsample 제외 — 속도 문제)
-    sift_flags = dict(rotate_grid=True, subpixel=True, contrast_kps=True,
-                      edge_kps=True, ori_gauss=True,
-                      trilinear=True, multi_ori=True, ori_parabola=True, clip_desc=True)
-    # harris_sift()는 탐색 단계 없이 기술자 플래그만 받음
-    desc_flags = dict(rotate_grid=True, ori_gauss=True, trilinear=True,
-                      multi_ori=True, ori_parabola=True, clip_desc=True)
+    TOLS = [2, 4, 6, 8]  # 복수 tolerance
 
+    # ─ 프레임 + GT H ─────────────────────────────────────────────────────────
     gray0 = load_gray(FRAME0)
     gray1 = load_gray(FRAME1)
-
-    print("E1a: 키포인트 계산 중 (최종 버전 SIFT)...")
-    xy0_sift, d0_sift = sift(gray0, **sift_flags)
-    xy0_harr, d0_harr = harris_sift(gray0, **desc_flags)
-    print(f"  SIFT kps: {len(xy0_sift)}, Harris kps: {len(xy0_harr)}")
-
-    rows = []
-
-    # ─ 인접 프레임 (frame0 ↔ frame1) ─
-    # 우선순위: ① checkpoints.json DLT H (tol=4px) → ② OpenCV SIFT fallback (tol=2px)
-    H_01, tol_01 = load_checkpoint_H('0-1')
-    if H_01 is not None:
-        h_source = "체크포인트 DLT"
-    else:
-        print("  checkpoints.json '0-1' 없음 → OpenCV SIFT fallback 사용")
-        H_01 = get_reference_H(gray0, gray1)
-        tol_01 = 2.0
-        h_source = "OpenCV SIFT+findHomography*"
-        if H_01 is None:
-            print("  경고: 인접 프레임 참조 H 추정 실패.")
-            tol_01 = 2.0
-
-    xy1_sift, d1_sift = sift(gray1, **sift_flags)
-    xy1_harr, d1_harr = harris_sift(gray1, **desc_flags)
-
-    pair_label = f"frame0↔frame1 ({h_source})"
-    for det_name, xy_a, desc_a, xy_b, desc_b in [
-        ("SIFT",   xy0_sift, d0_sift, xy1_sift, d1_sift),
-        ("Harris", xy0_harr, d0_harr, xy1_harr, d1_harr),
-    ]:
-        matches, n_m, n_ok, prec = eval_pair(
-            xy_a, desc_a, xy_b, desc_b, H_01, tol=tol_01)
-        rows.append((pair_label, det_name, len(xy_a), len(xy_b), n_m, n_ok, prec))
-        img_path = os.path.join(out_dir, f"matches_adj_{det_name.lower()}.jpg")
-        save_matches_img(gray0, gray1, xy_a, xy_b, matches, img_path,
-                         f"adj {det_name}")
-        print(f"  {det_name:6s}: kps_b={len(xy_b):4d}  매칭={n_m:4d}  "
-              f"정답={n_ok:4d}  precision={prec:.1%}  (tol={tol_01:.0f}px)")
-
-    # ─ 인접 프레임 (frame1 ↔ frame2) ─
     gray2 = load_gray(FRAME2)
-    H_12, tol_12 = load_checkpoint_H('1-2')
-    if H_12 is not None:
-        h_source_12 = "체크포인트 DLT"
-    else:
-        print("  checkpoints '1-2' 없음 → OpenCV SIFT fallback 사용")
+
+    H_01, _ = load_checkpoint_H('0-1')
+    H_12, _ = load_checkpoint_H('1-2')
+    h_src_01 = "체크포인트 DLT"
+    h_src_12 = "체크포인트 DLT"
+    if H_01 is None:
+        print("  checkpoints '0-1' 없음 → OpenCV SIFT fallback")
+        H_01 = get_reference_H(gray0, gray1)
+        h_src_01 = "OpenCV fallback*"
+    if H_12 is None:
+        print("  checkpoints '1-2' 없음 → OpenCV SIFT fallback")
         H_12 = get_reference_H(gray1, gray2)
-        tol_12 = 2.0
-        h_source_12 = "OpenCV SIFT+findHomography*"
+        h_src_12 = "OpenCV fallback*"
 
-    xy2_sift, d2_sift = sift(gray2, **sift_flags)
-    xy2_harr, d2_harr = harris_sift(gray2, **desc_flags)
-
-    pair_label_12 = f"frame1↔frame2 ({h_source_12})"
-    for det_name, xy_a, desc_a, xy_b, desc_b in [
-        ("SIFT",   xy1_sift, d1_sift, xy2_sift, d2_sift),
-        ("Harris", xy1_harr, d1_harr, xy2_harr, d2_harr),
-    ]:
-        matches, n_m, n_ok, prec = eval_pair(
-            xy_a, desc_a, xy_b, desc_b, H_12, tol=tol_12)
-        rows.append((pair_label_12, det_name, len(xy_a), len(xy_b), n_m, n_ok, prec))
-        img_path = os.path.join(out_dir, f"matches_adj12_{det_name.lower()}.jpg")
-        save_matches_img(gray1, gray2, xy_a, xy_b, matches, img_path,
-                         f"adj12 {det_name}")
-        print(f"  {det_name:6s}: kps_b={len(xy_b):4d}  매칭={n_m:4d}  "
-              f"정답={n_ok:4d}  precision={prec:.1%}  (tol={tol_12:.0f}px)")
-
-    # ─ 다운스케일 쌍 ─
-    for factor in (1.5, 2.0, 3.0):
-        pair_name = f"frame0 vs {factor:.1f}x"
+    # 다운스케일 쌍 (한 번만 계산)
+    ds_data = {}
+    for factor in [1.5, 2.0, 3.0]:
         small, T = downscaled_copy(gray0, factor)
-        print(f"E1a: {pair_name}...")
+        ds_data[factor] = (small, T)
 
-        xy_b_sift, d_b_sift = sift(small, **sift_flags)
-        xy_b_harr, d_b_harr = harris_sift(small, **desc_flags)
+    # ─ 헬퍼: 한 쌍 × 한 검출기 평가 ─────────────────────────────────────────
+    def _eval_det(xa, da, xb, db, T):
+        m = ratio_test_match(da, db)
+        tol_data = {}
+        ok4 = None
+        for tol in TOLS:
+            if len(m) > 0 and T is not None:
+                ok = correct_matches(xa, xb, m, T, tol=float(tol))
+                tol_data[tol] = (int(ok.sum()), float(ok.mean()))
+                if tol == 4:
+                    ok4 = ok
+            else:
+                tol_data[tol] = (0, 0.0)
+        return m, tol_data, ok4
 
-        for det_name, xy_a, desc_a, xy_b, desc_b in [
-            ("SIFT",   xy0_sift, d0_sift, xy_b_sift, d_b_sift),
-            ("Harris", xy0_harr, d0_harr, xy_b_harr, d_b_harr),
-        ]:
-            matches, n_m, n_ok, prec = eval_pair(xy_a, desc_a, xy_b, desc_b, T)
-            rows.append((pair_name, det_name, len(xy_a), len(xy_b), n_m, n_ok, prec))
-            img_path = os.path.join(out_dir,
-                f"matches_ds{factor:.0f}_{det_name.lower()}.jpg")
-            save_matches_img(gray0, small, xy_a, xy_b, matches, img_path,
-                             f"{factor:.1f}x {det_name}")
-            print(f"  {det_name:6s}: kps_b={len(xy_b):4d}  매칭={n_m:4d}  "
-                  f"정답={n_ok:4d}  precision={prec:.1%}")
+    # E1b step0 참조값 (재현성 비교용, tol=2px 기준)
+    E1B_STEP0_REF = {1.5: (487, 0.802), 2.0: (377, 0.887), 3.0: (152, 0.764)}
 
-    # ─ 결과 저장 ─
-    summary_lines = [
-        "=== E1a: Harris vs SIFT 검출기 (기술자: 최종 버전 플래그 ①~⑥) ===",
-        f"  인접 프레임 0-1 T: {h_source}  (tol={tol_01:.0f}px)",
-        f"  인접 프레임 1-2 T: {h_source_12}  (tol={tol_12:.0f}px)",
-        "  다운스케일 T: test_pairs.downscaled_copy 정확한 행렬 (tol=2px)",
-        "",
-        f"{'쌍':<20} {'검출기':<8} {'kps_a':>6} {'kps_b':>6} "
-        f"{'매칭':>6} {'정답':>6} {'precision':>10}",
-        "-" * 70,
-    ]
-    for pair, det, ka, kb, nm, nok, prec in rows:
-        summary_lines.append(
-            f"{pair:<20} {det:<8} {ka:>6} {kb:>6} {nm:>6} {nok:>6} {prec:>9.1%}"
-        )
+    all_config_results = {}
 
-    txt_path = os.path.join(out_dir, 'summary.txt')
-    with open(txt_path, 'w', encoding='utf-8') as f:
-        f.write('\n'.join(summary_lines) + '\n')
+    for config_name, sift_flags, harris_flags in [
+        ("baseline", BASELINE_SIFT, BASELINE_HARRIS),
+        ("final",    FINAL_SIFT,    FINAL_HARRIS),
+    ]:
+        out_dir = os.path.join(os.path.dirname(__file__), '..', 'results', 'E1a', config_name)
+        os.makedirs(out_dir, exist_ok=True)
+        print(f"\n{'='*62}\nE1a ({config_name})\n{'='*62}")
 
-    csv_path = os.path.join(out_dir, 'results.csv')
-    with open(csv_path, 'w', newline='', encoding='utf-8') as f:
-        wr = csv.writer(f)
-        wr.writerow(['pair', 'detector', 'kps_a', 'kps_b',
-                     'matches', 'correct', 'precision'])
+        # 키포인트 계산
+        xy0s, d0s = sift(gray0, **sift_flags)
+        xy0h, d0h = harris_sift(gray0, **harris_flags)
+        xy1s, d1s = sift(gray1, **sift_flags)
+        xy1h, d1h = harris_sift(gray1, **harris_flags)
+        xy2s, d2s = sift(gray2, **sift_flags)
+        xy2h, d2h = harris_sift(gray2, **harris_flags)
+        print(f"  frame0: SIFT={len(xy0s):4d}  Harris={len(xy0h):4d}")
+        print(f"  frame1: SIFT={len(xy1s):4d}  Harris={len(xy1h):4d}")
+        print(f"  frame2: SIFT={len(xy2s):4d}  Harris={len(xy2h):4d}")
+
+        # 평가할 (pair_name, gray_a, gray_b, xa_sift, da_s, xa_harr, da_h,
+        #                               xb_sift, db_s, xb_harr, db_h, T, slug) 목록
+        adj_specs = [
+            ("frame0↔frame1", gray0, gray1,
+             xy0s, d0s, xy0h, d0h, xy1s, d1s, xy1h, d1h, H_01, "adj01"),
+            ("frame1↔frame2", gray1, gray2,
+             xy1s, d1s, xy1h, d1h, xy2s, d2s, xy2h, d2h, H_12, "adj12"),
+        ]
+        rows = []
+        bar_data = {}   # pair_name → {SIFT: n_ok@4, Harris: n_ok@4}
+
+        for pname, ga, gb, xas, das, xah, dah, xbs, dbs, xbh, dbh, T, slug in adj_specs:
+            if T is None:
+                continue
+            bar_data[pname] = {}
+            for det, xa, da, xb, db in [
+                ("SIFT",   xas, das, xbs, dbs),
+                ("Harris", xah, dah, xbh, dbh),
+            ]:
+                m, tol_data, ok4 = _eval_det(xa, da, xb, db, T)
+                rows.append({"pair": pname, "det": det, "kps_a": len(xa),
+                             "kps_b": len(xb), "matches": len(m), "tol": tol_data})
+                bar_data[pname][det] = tol_data[4][0]
+                if len(m) > 0 and ok4 is not None:
+                    img_p = os.path.join(out_dir, f"matches_{slug}_{det.lower()}.jpg")
+                    save_matches_colored(ga, gb, xa, xb, m, ok4, img_p,
+                                         label=f"{pname} | {det} | {config_name}")
+                prec4 = tol_data[4][1]
+                print(f"  {pname}: {det:<7} m={len(m):4d}  "
+                      + "  ".join(f"t{t}={tol_data[t][1]:.0%}" for t in TOLS))
+
+        for factor in [1.5, 2.0, 3.0]:
+            small, T = ds_data[factor]
+            xys_b, ds_b = sift(small, **sift_flags)
+            xyh_b, dh_b = harris_sift(small, **harris_flags)
+            pname = f"frame0 vs {factor:.1f}x"
+            slug  = f"ds{factor:.1f}x".replace('.', '_')
+            bar_data[pname] = {}
+            for det, xa, da, xb, db in [
+                ("SIFT",   xy0s, d0s, xys_b, ds_b),
+                ("Harris", xy0h, d0h, xyh_b, dh_b),
+            ]:
+                m, tol_data, ok4 = _eval_det(xa, da, xb, db, T)
+                rows.append({"pair": pname, "det": det, "kps_a": len(xa),
+                             "kps_b": len(xb), "matches": len(m), "tol": tol_data})
+                bar_data[pname][det] = tol_data[4][0]
+                if len(m) > 0 and ok4 is not None:
+                    img_p = os.path.join(out_dir, f"matches_{slug}_{det.lower()}.jpg")
+                    save_matches_colored(gray0, small, xa, xb, m, ok4, img_p,
+                                         label=f"{pname} | {det} | {config_name}")
+                print(f"  {pname}: {det:<7} m={len(m):4d}  "
+                      + "  ".join(f"t{t}={tol_data[t][1]:.0%}" for t in TOLS))
+
+        all_config_results[config_name] = rows
+
+        # CSV
+        csv_path = os.path.join(out_dir, 'e1a_results.csv')
+        with open(csv_path, 'w', newline='', encoding='utf-8') as f:
+            wr = csv.writer(f)
+            hdr = (['pair', 'detector', 'kps_a', 'kps_b', 'matches'] +
+                   [f'correct_t{t}' for t in TOLS] +
+                   [f'precision_t{t}' for t in TOLS])
+            wr.writerow(hdr)
+            for r in rows:
+                wr.writerow([r['pair'], r['det'], r['kps_a'], r['kps_b'], r['matches']]
+                            + [r['tol'][t][0] for t in TOLS]
+                            + [f"{r['tol'][t][1]:.4f}" for t in TOLS])
+
+        # TXT 요약
+        txt_lines = [f"=== E1a ({config_name}) ===",
+                     f"  인접 0-1 H: {h_src_01}  인접 1-2 H: {h_src_12}",
+                     f"  downscale H: downscaled_copy (exact)",
+                     ""]
+        hdr = (f"{'pair':<20} {'det':<8} {'kps_a':>6} {'kps_b':>6} {'m':>5}"
+               + "".join(f"  t{t}:ok/prec" for t in TOLS))
+        txt_lines.append(hdr)
+        txt_lines.append("-" * len(hdr))
         for r in rows:
-            wr.writerow(list(r[:-1]) + [f"{r[-1]:.4f}"])
+            line = (f"{r['pair']:<20} {r['det']:<8} {r['kps_a']:>6} "
+                    f"{r['kps_b']:>6} {r['matches']:>5}")
+            for t in TOLS:
+                ok, pr = r['tol'][t]
+                line += f"  {ok:>3}/{pr:>4.0%}"
+            txt_lines.append(line)
+        txt_path = os.path.join(out_dir, 'summary.txt')
+        with open(txt_path, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(txt_lines) + '\n')
 
-    print('\n' + '\n'.join(summary_lines))
-    print(f"\n결과 저장: {out_dir}/")
-    print("  → 보기 포인트: SIFT가 Harris보다 축소 쌍에서 precision이 높으면 "
-          "스케일 불변성이 효과적임을 확인할 수 있음.")
+        # 막대그래프 (tol=4px 기준 correct matches)
+        try:
+            import matplotlib
+            matplotlib.use('Agg')
+            import matplotlib.pyplot as plt
+
+            pairs_order = ["frame0↔frame1", "frame1↔frame2",
+                           "frame0 vs 1.5x", "frame0 vs 2.0x", "frame0 vs 3.0x"]
+            x = np.arange(len(pairs_order))
+            w = 0.35
+            sift_v   = [bar_data.get(p, {}).get("SIFT",   0) for p in pairs_order]
+            harris_v = [bar_data.get(p, {}).get("Harris", 0) for p in pairs_order]
+
+            fig, ax = plt.subplots(figsize=(10, 5))
+            ax.bar(x - w / 2, sift_v,   w, label='SIFT',   color='steelblue')
+            ax.bar(x + w / 2, harris_v, w, label='Harris', color='coral')
+            ax.set_xticks(x)
+            ax.set_xticklabels(["adj0-1", "adj1-2", "1.5x", "2x", "3x"], fontsize=9)
+            ax.set_ylabel('Correct matches (tol=4px)')
+            ax.set_title(f'E1a ({config_name}): Harris vs SIFT — correct matches')
+            ax.legend()
+            plt.tight_layout()
+            fig_path = os.path.join(out_dir, 'bar_correct_t4.png')
+            fig.savefig(fig_path, dpi=100)
+            plt.close(fig)
+            print(f"  bar chart -> {fig_path}")
+        except Exception as e:
+            print(f"  matplotlib 오류 ({e}) — 그래프 생략")
+
+        print(f"  저장: {out_dir}/")
+
+    # ─ 재현성 확인 (baseline SIFT downscale vs E1b step0) ───────────────────
+    # E1b step0 diag_e1b_stepwise.py는 gray0_v(하단 절반)에서 실행 → 차이 예상
+    print("\n[재현성 확인] E1a(a) baseline SIFT downscale vs E1b step0 (tol=2px)")
+    print("  ※ E1b step0 diag는 gray0 하단 절반(gray0_v)을 사용 → 차이 있을 수 있음")
+    print(f"  {'조건':<18} {'E1a(a) m':>8} {'prec@2':>7}  {'E1b ref m':>10} {'prec':>5}  판정")
+    print("  " + "-" * 60)
+    baseline_rows = all_config_results.get("baseline", [])
+    for factor in [1.5, 2.0, 3.0]:
+        pname = f"frame0 vs {factor:.1f}x"
+        row   = next((r for r in baseline_rows
+                      if r['pair'] == pname and r['det'] == 'SIFT'), None)
+        ref_m, ref_p = E1B_STEP0_REF[factor]
+        if row:
+            m_now  = row['matches']
+            prec2  = row['tol'][2][1]
+            m_ok   = "OK" if m_now == ref_m else f"DIFF({m_now}!={ref_m})"
+            p_ok   = "OK" if abs(prec2 - ref_p) < 0.01 else f"DIFF({prec2:.3f}!={ref_p:.3f})"
+            print(f"  {pname:<18} {m_now:>8d} {prec2:>6.1%}  {ref_m:>10d} {ref_p:>4.1%}  {m_ok} {p_ok}")
+        else:
+            print(f"  {pname:<18} 데이터 없음  ref: m={ref_m} prec={ref_p:.1%}")
+
+    print("\nE1a 완료.")
 
 
 # ── E1b ──────────────────────────────────────────────────────────────────────
@@ -525,9 +619,11 @@ def run_e1b():
 def run_e2():
     """
     E2: ratio test threshold 비교.
-    조건: set1 frame0↔frame1, frame0↔1.5/2/3× 축소본 (최종 SIFT_FINAL_FLAGS).
-    변수: ratio ∈ {off(1.0), 0.6, 0.75, 0.9}
-    지표: 매칭 수, 정답 수, precision, 처리 시간
+    조건: set1 frame0<->frame1, frame0<->1.5/2/3x 축소본 (최종 SIFT_FINAL_FLAGS).
+    변수: ratio in {off(1.0), 0.6, 0.75, 0.9}
+    지표: 매칭 수, 정답 수, precision,
+          inlier_ratio (RANSAC tau=3px 기준),
+          iters_needed = ceil(log(1-0.99) / log(1-w^4))  [w = inlier_ratio]
     """
     tools_dir = os.path.join(os.path.dirname(__file__), '..', 'tools')
     if tools_dir not in sys.path:
@@ -535,6 +631,7 @@ def run_e2():
     from test_pairs import downscaled_copy, correct_matches
     from src.pano.sift_desc import sift
     from src.pano.match import ratio_test_match
+    from src.pano.homography import ransac
 
     out_dir = os.path.join(os.path.dirname(__file__), '..', 'results', 'E2')
     os.makedirs(out_dir, exist_ok=True)
@@ -547,31 +644,57 @@ def run_e2():
     xy0, d0 = sift(gray0, **SIFT_FINAL_FLAGS)
     xy1, d1 = sift(gray1, **SIFT_FINAL_FLAGS)
 
-    conditions = [("frame0↔frame1", gray1, xy1, d1, H_01, tol_01 or 2.0)]
+    conditions = [("frame0-frame1", xy1, d1, H_01, tol_01 or 2.0)]
     for f in (1.5, 2.0, 3.0):
         img_b, T = downscaled_copy(gray0, f)
         xy_b, d_b = sift(img_b, **SIFT_FINAL_FLAGS)
-        conditions.append((f"frame0 vs {f:.1f}x", img_b, xy_b, d_b, T, 2.0))
+        conditions.append((f"frame0 vs {f:.1f}x", xy_b, d_b, T, 2.0))
+
+    def iters_needed(w: float, p: float = 0.99, s: int = 4) -> int:
+        """N = ceil(log(1-p) / log(1-w^s)). w=0 -> inf, w=1 -> 1."""
+        if w <= 0:
+            return 999999
+        if w >= 1:
+            return 1
+        import math
+        return int(np.ceil(math.log(1 - p) / math.log(1 - w ** s)))
 
     rows = []
     for ratio in RATIOS:
         label = f"ratio={'off' if ratio == 1.0 else ratio}"
-        for cname, img_b, xy_b, d_b, T, tol in conditions:
+        for cname, xy_b, d_b, T, tol in conditions:
             if T is None:
                 continue
             matches = ratio_test_match(d0, d_b, ratio)
-            ok = correct_matches(xy0, xy_b, matches, T, tol=tol) if len(matches) else np.zeros(0, bool)
-            rows.append((label, cname, len(matches), int(ok.sum()),
-                         float(ok.mean()) if len(ok) else 0.0))
-            print(f"  [{label}] {cname}: m={len(matches)}, ok={ok.sum()}, prec={ok.mean() if len(ok) else 0:.1%}")
+            n_m = len(matches)
+            ok = correct_matches(xy0, xy_b, matches, T, tol=tol) if n_m else np.zeros(0, bool)
+            prec = float(ok.mean()) if n_m else 0.0
+
+            # inlier_ratio via RANSAC (normalize=True, refit=False: 강의 외 추가)
+            if n_m >= 4:
+                src_m = xy0[matches[:, 0]]
+                dst_m = xy_b[matches[:, 1]]
+                _, inliers = ransac(src_m, dst_m,
+                                    n_iter=RANSAC_ITERS, tau=RANSAC_TAU, seed=0,
+                                    normalize=True,    # 명시적
+                                    refit=False)       # 명시적 — 4점 sample H 그대로
+                w = float(inliers.sum()) / n_m
+            else:
+                w = 0.0
+            n_needed = iters_needed(w)
+
+            rows.append((label, cname, n_m, int(ok.sum()), prec, w, n_needed))
+            print(f"  [{label}] {cname}: m={n_m}, ok={int(ok.sum())}, "
+                  f"prec={prec:.1%}, w={w:.3f}, N_needed={n_needed}")
 
     # 결과 저장
     csv_path = os.path.join(out_dir, 'e2_ratio.csv')
     with open(csv_path, 'w', newline='', encoding='utf-8') as f:
         wr = csv.writer(f)
-        wr.writerow(['ratio', 'condition', 'matches', 'correct', 'precision'])
-        for r in rows:
-            wr.writerow(list(r[:-1]) + [f"{r[-1]:.4f}"])
+        wr.writerow(['ratio', 'condition', 'matches', 'correct', 'precision',
+                     'inlier_ratio', 'iters_needed'])
+        for label, cname, nm, nok, prec, w, nit in rows:
+            wr.writerow([label, cname, nm, nok, f"{prec:.4f}", f"{w:.4f}", nit])
     print(f"\n결과 저장: {out_dir}/")
 
 
@@ -579,119 +702,80 @@ def run_e2():
 
 def run_e3():
     """
-    E3: 호모그래피 추정 방식 비교.
-    조건: set1 frame0↔frame1 (checkpoints.json GT).
-    변수1: DLT(4점) vs inlier_refit (RANSAC 후 inlier 전체 재추정)
-    변수2: 정규화 ON/OFF → 2×2 = 4 조건
-    지표: 체크포인트 대응점에 대한 재투영 오차 (mean / max)
+    E3: 호모그래피 추정 방식 비교 (normalize x refit 2x2 그리드).
+    조건: set1 frame0<->frame1, SIFT 매칭 -> RANSAC -> H 추정.
+    변수1: normalize (False=강의 기준, True=Hartley 1997 정규화)
+    변수2: refit    (False=강의 기준/best 4점 sample H, True=inlier 전체 재추정)
+    지표: 체크포인트 대응점 재투영 오차 (mean / max px)
+
+    ransac()의 normalize, refit은 기본값에 의존하지 않고 항상 명시적으로 전달.
     """
     from src.pano.sift_desc import sift
     from src.pano.match import ratio_test_match
-    from src.pano.homography import dlt, ransac, refit_inliers, reproj_error
+    from src.pano.homography import ransac, reproj_error
 
     out_dir = os.path.join(os.path.dirname(__file__), '..', 'results', 'E3')
     os.makedirs(out_dir, exist_ok=True)
 
-    # GT 체크포인트 대응점 로드 (H 추정과 무관한 독립 평가 세트)
-    if not os.path.exists(CHECKPOINTS_PATH):
-        raise FileNotFoundError(f"체크포인트 파일 없음: {CHECKPOINTS_PATH}")
-    with open(CHECKPOINTS_PATH, encoding='utf-8') as f:
+    # 체크포인트 대응점 로드 (SIFT 매칭과 완전히 독립된 GT)
+    ckpt_path = DENSE_CHECKPOINTS_PATH if os.path.exists(DENSE_CHECKPOINTS_PATH) \
+                else CHECKPOINTS_PATH
+    with open(ckpt_path, encoding='utf-8') as f:
         ckpt_data = json.load(f)
-    if '0-1' not in ckpt_data:
-        raise ValueError("checkpoints.json에 '0-1' 키가 없음")
-    corr = np.array(ckpt_data['0-1'], dtype=np.float64)  # (N, 4): [x, y, x', y']
+    corr     = np.array(ckpt_data['0-1'], dtype=np.float64)
     ckpt_src = corr[:, :2]
     ckpt_dst = corr[:, 2:]
-    print(f"E3: 체크포인트 GT 대응점 {len(corr)}개 로드")
+    print(f"E3: 체크포인트 {len(corr)}점 ({os.path.basename(ckpt_path)})")
 
-    # SIFT 매칭 → H 추정용 대응점 소스
+    # SIFT 매칭 (H 추정용)
     gray0 = load_gray(FRAME0)
     gray1 = load_gray(FRAME1)
     xy0, d0 = sift(gray0, **SIFT_FINAL_FLAGS)
     xy1, d1 = sift(gray1, **SIFT_FINAL_FLAGS)
-    matches = ratio_test_match(d0, d1)
+    matches = ratio_test_match(d0, d1, ratio=RATIO_DEFAULT)
     src_pts = xy0[matches[:, 0]]
     dst_pts = xy1[matches[:, 1]]
     print(f"  SIFT 매칭 {len(matches)}개")
 
-    # 정규화 없는 DLT — norm=OFF 조건용
-    def _dlt_raw(src, dst):
-        N = len(src)
-        A = np.zeros((2 * N, 9))
-        for i in range(N):
-            xs, ys = src[i, 0], src[i, 1]
-            xd, yd = dst[i, 0], dst[i, 1]
-            A[2 * i]     = [-xs, -ys, -1,   0,   0,  0, xd * xs, xd * ys, xd]
-            A[2 * i + 1] = [  0,   0,  0, -xs, -ys, -1, yd * xs, yd * ys, yd]
-        _, _, Vt = np.linalg.svd(A)
-        H = Vt[-1].reshape(3, 3)
-        d22 = H[2, 2]
-        if abs(d22) > 1e-10:
-            H /= d22
-        return H
-
-    # 디스크립터 거리 기준 상위 4개 매칭 선택
-    dist = np.linalg.norm(d0[matches[:, 0]].astype(np.float64)
-                          - d1[matches[:, 1]].astype(np.float64), axis=1)
-    top4 = np.argsort(dist)[:4]
-    best4_src = src_pts[top4]
-    best4_dst = dst_pts[top4]
+    # 4 조건: normalize x refit (기본값에 의존하지 않고 명시적으로 전달)
+    conditions = [
+        ("norm=F refit=F (강의 기준)", False, False),
+        ("norm=T refit=F",             True,  False),
+        ("norm=F refit=T",             False, True),
+        ("norm=T refit=T (코드 기본)", True,  True),
+    ]
 
     rows = []
+    fallback_count = 0
+    print(f"\n  {'조건':<27} {'inlier':>7} {'ckpt mean':>10} {'ckpt max':>10}")
+    print("  " + "-" * 57)
+    for label, normalize, refit in conditions:
+        H_est, inliers = ransac(src_pts, dst_pts,
+                                n_iter=RANSAC_ITERS, tau=RANSAC_TAU, seed=0,
+                                normalize=normalize,   # 명시적 -- 기본값에 의존 금지
+                                refit=refit)           # 명시적 -- 기본값에 의존 금지
+        if inliers.sum() == 0:
+            fallback_count += 1
+        errs     = reproj_error(H_est, ckpt_src, ckpt_dst)
+        mean_e   = float(errs.mean())
+        max_e    = float(errs.max())
+        n_inlier = int(inliers.sum())
+        rows.append((label, normalize, refit, n_inlier, mean_e, max_e))
+        print(f"  {label:<27} {n_inlier:>7} {mean_e:>10.3f} {max_e:>10.3f}")
 
-    # 조건 1: 4-pt DLT, norm=OFF
-    H = _dlt_raw(best4_src, best4_dst)
-    errs = reproj_error(H, ckpt_src, ckpt_dst)
-    rows.append(("4-pt DLT", "OFF", 4, errs.mean(), errs.max()))
+    if fallback_count > 0:
+        print(f"  [경고] RANSAC fallback {fallback_count}회 발동 (inlier=0 조건)")
 
-    # 조건 2: 4-pt DLT, norm=ON (normalize_points 적용)
-    H = dlt(best4_src, best4_dst)
-    errs = reproj_error(H, ckpt_src, ckpt_dst)
-    rows.append(("4-pt DLT + norm", "ON", 4, errs.mean(), errs.max()))
-
-    # 조건 3: inlier_refit, norm=OFF — RANSAC 루프 직접 구현
-    rng = np.random.default_rng(0)
-    n_pts = len(src_pts)
-    best_mask = np.zeros(n_pts, bool)
-    for _ in range(RANSAC_ITERS):
-        idx = rng.choice(n_pts, 4, replace=False)
-        try:
-            H_c = _dlt_raw(src_pts[idx], dst_pts[idx])
-        except Exception:
-            continue
-        mask = reproj_error(H_c, src_pts, dst_pts) < RANSAC_TAU
-        if mask.sum() > best_mask.sum():
-            best_mask = mask
-    n_in = int(best_mask.sum())
-    H = (_dlt_raw(src_pts[best_mask], dst_pts[best_mask]) if n_in >= 4
-         else _dlt_raw(src_pts, dst_pts))
-    errs = reproj_error(H, ckpt_src, ckpt_dst)
-    rows.append(("inlier_refit (no norm)", "OFF", n_in, errs.mean(), errs.max()))
-
-    # 조건 4: inlier_refit, norm=ON — ransac() + refit_inliers() 사용
-    H_r, inliers = ransac(src_pts, dst_pts, n_iter=RANSAC_ITERS, tau=RANSAC_TAU, seed=0)
-    H = refit_inliers(src_pts, dst_pts, inliers)
-    n_in_norm = int(inliers.sum())
-    errs = reproj_error(H, ckpt_src, ckpt_dst)
-    rows.append(("inlier_refit + norm", "ON", n_in_norm, errs.mean(), errs.max()))
-
-    # 콘솔 출력
-    print(f"\n  {'방식':<26} {'norm':>5} {'n_pts':>7} {'reproj_mean':>12} {'reproj_max':>12}")
-    print("  " + "-" * 65)
-    for label, norm, n_in, mean_e, max_e in rows:
-        print(f"  {label:<26} {norm:>5} {n_in:>7d} {mean_e:>11.2f}px {max_e:>11.2f}px")
-
-    # CSV
     csv_path = os.path.join(out_dir, 'e3_homography.csv')
     with open(csv_path, 'w', newline='', encoding='utf-8') as f:
         wr = csv.writer(f)
-        wr.writerow(['method', 'normalize', 'n_points', 'reproj_mean_px', 'reproj_max_px'])
-        for label, norm, n_in, mean_e, max_e in rows:
-            wr.writerow([label, norm, n_in, f"{mean_e:.4f}", f"{max_e:.4f}"])
+        wr.writerow(['condition', 'normalize', 'refit', 'n_inlier',
+                     'ckpt_mean_px', 'ckpt_max_px', 'fallback_count'])
+        for label, norm, ref, ni, me, xe in rows:
+            wr.writerow([label, norm, ref, ni, f"{me:.4f}", f"{xe:.4f}", fallback_count])
 
     print(f"\n결과 저장: {out_dir}/")
-    print("  → 보기 포인트: norm=ON이 OFF보다 reproj 오차가 낮으면 "
-          "정규화의 수치 안정성 효과가 확인됨.")
+    print("  -> norm=F,refit=F(강의)와 norm=T,refit=T(기본값)의 ckpt 오차 차이를 확인할 것.")
 
 
 # ── E4: RANSAC iters × tau 그리드 (10 runs) ─────────────────────────────────
@@ -700,8 +784,10 @@ def run_e4():
     """
     E4: RANSAC 파라미터 그리드 탐색.
     변수: iters ∈ {20, 100, 500} × tau ∈ {1, 3, 10} → 9 조건
-    반복: 조건별 10 run (seed 0~9)
+    반복: 조건별 10 run (seed 0~9, 모두 다름)
     지표: inlier 수 mean/std, 체크포인트 재투영 오차 mean/std
+    normalize=True, refit=False: RANSAC 자체 효과만 측정 (inlier 재추정 없음)
+    fallback_count: inliers.sum()==0 (RANSAC fallback 발동) 횟수
     """
     from src.pano.sift_desc import sift
     from src.pano.match import ratio_test_match
@@ -734,16 +820,21 @@ def run_e4():
     N_RUNS     = 10
 
     rows = []
-    print(f"\n  {'iters':>6} {'tau':>5}  {'inliers mean':>13} {'±std':>7}  "
-          f"{'reproj mean':>12} {'±std':>7}")
-    print("  " + "-" * 60)
+    print(f"\n  {'iters':>6} {'tau':>5}  {'inliers mean':>13} {'+-std':>6}  "
+          f"{'reproj mean':>12} {'+-std':>7}  {'fallback':>8}")
+    print("  " + "-" * 68)
     for iters in ITERS_LIST:
         for tau in TAU_LIST:
-            inliers_runs = []
-            reproj_runs  = []
+            inliers_runs  = []
+            reproj_runs   = []
+            fallback_count = 0
             for seed in range(N_RUNS):
                 H, inliers = ransac(src_pts, dst_pts,
-                                    n_iter=iters, tau=tau, seed=seed)
+                                    n_iter=iters, tau=tau, seed=seed,
+                                    normalize=True,    # 명시적 -- 기본값에 의존 금지
+                                    refit=False)       # 명시적 -- RANSAC 자체 효과만 측정
+                if inliers.sum() == 0:
+                    fallback_count += 1
                 inliers_runs.append(int(inliers.sum()))
                 errs = reproj_error(H, ckpt_src, ckpt_dst)
                 reproj_runs.append(float(errs.mean()))
@@ -751,20 +842,21 @@ def run_e4():
             s_in  = float(np.std(inliers_runs))
             m_rep = float(np.mean(reproj_runs))
             s_rep = float(np.std(reproj_runs))
-            rows.append((iters, tau, m_in, s_in, m_rep, s_rep))
+            rows.append((iters, tau, m_in, s_in, m_rep, s_rep, fallback_count))
             print(f"  {iters:>6d} {tau:>5.0f}  "
-                  f"{m_in:>13.1f} {s_in:>7.2f}  "
-                  f"{m_rep:>11.3f}px {s_rep:>6.3f}px")
+                  f"{m_in:>13.1f} {s_in:>6.2f}  "
+                  f"{m_rep:>11.3f}px {s_rep:>6.3f}px  {fallback_count:>8d}")
 
     csv_path = os.path.join(out_dir, 'e4_ransac.csv')
     with open(csv_path, 'w', newline='', encoding='utf-8') as f:
         wr = csv.writer(f)
-        wr.writerow(['n_iter', 'tau', 'inliers_mean', 'inliers_std',
-                     'reproj_mean_px', 'reproj_std_px'])
+        wr.writerow(['n_iter', 'tau', 'normalize', 'refit',
+                     'inliers_mean', 'inliers_std',
+                     'reproj_mean_px', 'reproj_std_px', 'fallback_count'])
         for r in rows:
-            wr.writerow([r[0], r[1],
+            wr.writerow([r[0], r[1], True, False,
                          f"{r[2]:.2f}", f"{r[3]:.2f}",
-                         f"{r[4]:.4f}", f"{r[5]:.4f}"])
+                         f"{r[4]:.4f}", f"{r[5]:.4f}", r[6]])
 
     print(f"\n결과 저장: {out_dir}/")
     print("  → 보기 포인트: iters가 늘수록 inlier std가 줄고, "

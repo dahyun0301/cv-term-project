@@ -452,3 +452,59 @@ frame0 kps: step1=1515 → step2=461
 - ori_gauss 제거: rotation(15°, 30°)의 정답 수가 줄고 precision이 소폭 낮아질 것이다. downscale은 변화가 작을 것이다.
 - edge_kps 제거: edge key point가 돌아와 정답 수는 크게 늘지만, 30°와 downscale에서 precision이 크게 떨어질 것이다. 셋 중 precision 하락이 가장 클 것이다.
 - subpixel 제거: 1.5×와 3×의 precision이 떨어져 1.5× < 2× 역전이 다시 커지고, rotation precision도 위치 오차로 낮아질 것이다.
+
+---
+
+## 2026-12-14 — homography.py 강의 기준 대조 및 normalize/refit 인자 추가
+
+**대조 결과 요약**
+
+| 항목 | 판정 |
+|------|------|
+| A 행렬 구성 (2n×9) | 같음 (부호 반전이지만 Ah=0이므로 동일) |
+| h 벡터 순서 (h00…h22 row-major) | 같음 |
+| 해 계산 방법 | 수학적 동치 (SVD = AᵀA 최소 고유벡터, SVD가 수치적으로 안정) |
+| 좌표 정규화 | **다름** — 코드에서 항상 ON, 강의에 없음 |
+| RANSAC 4점 선택 | 같음 |
+| 정해진 횟수 반복 | 같음 |
+| inlier 판단 (거리 < tau) | 같음 |
+| 최종 refit | **다름** — 코드에서 항상 ON, 강의에 없음 |
+| adaptive 반복 / degenerate 검사 | 같음 (둘 다 없음) |
+
+**SVD vs AᵀA 고유벡터 수치 검증** (임의 20점 대응, 노이즈 없음):
+- SVD (코드): H_true 대비 최대 오차 **1.1×10⁻¹⁰** (기계 정밀도)
+- AᵀA 고유벡터 (강의): 최대 오차 **2.1×10⁻⁴** (AᵀA 계산 시 조건수 제곱 → 오차 누적)
+- 두 방법의 H 차이: 최대 2.1×10⁻⁴ — 수치 오차만, 이론적으로 동일한 결과
+
+**강의 밖 추가 처리 목록 (homography.py)**
+
+1. **좌표 정규화** (`normalize_points`, Hartley 1997): 무게중심 → 원점 이동, 평균 거리 → √2 스케일링으로 DLT 행렬 A의 조건수 감소. `normalize` 인자로 제어 가능.
+2. **SVD로 null space 계산**: 강의는 AᵀA 최소 고유값의 고유벡터. 수학적으로 동일하지만 SVD가 조건수 제곱 없이 직접 null space를 구해 수치적으로 더 안정.
+3. **RANSAC 후 인라이어 refit**: 최적 inlier 집합 전체로 DLT 재추정. `refit` 인자로 제어 가능.
+4. **refit 후 inlier 마스크 갱신**: refit H로 거리를 다시 계산해 마스크 업데이트.
+5. **try/except DLT 예외 처리**: 4점 DLT 예외 발생 시 해당 반복 건너뜀.
+6. **fallback**: 최적 inlier < 4개이면 전체 점으로 DLT.
+7. **H[2,2]=1 스케일 정규화**: 스케일 모호성 제거.
+
+**변경**: `dlt(normalize=True)`, `ransac(normalize=True, refit=True)` 인자 추가.
+`normalize=False, refit=False`이면 강의 기준과 정확히 동일하게 동작.
+
+---
+
+## 2026-12-14 E1a 실행 전 메모
+
+### 원래 예측과 달라진 점
+E1a 예측은 2026-12-13에 커밋했고 수정하지 않는다. 그 뒤 E1b 진단 과정에서 baseline 정의가 바뀌었다.
+- descriptor window를 dominant orientation만큼 회전 (rotate_grid)
+- gradient를 원본이 아니라 key point scale의 Gaussian-smoothed 이미지에서 계산
+- Harris도 같은 방식으로 blur된 이미지 사용
+따라서 E1a는 수정된 baseline(rotate_grid + contrast_kps)으로 실행한다.
+
+### 이미 알고 있는 결과
+SIFT의 downscale(1.5×/2×/3×) 결과는 E1b step0과 설정과 pair가 같아서 이미 측정되었다 (precision 80.2 / 88.7 / 76.4%). 이 부분은 blind prediction이 아니다. 새로 확인하는 것은 Harris 결과와 이웃 프레임 결과다.
+
+### 보충 예측 (Harris, 이웃 프레임)
+Harris는 고정 scale에서 key point를 찾고 descriptor window 크기도 고정이다. 이미지를 축소하면 같은 물체가 다른 크기로 보이는데 window는 그대로라, 서로 다른 영역을 비교하게 된다. 그래서 축소 배율이 커질수록 correct match가 급격히 줄 것이고, 2×와 3×에서는 거의 매칭되지 않을 것이다. 반면 이웃 프레임은 scale 차이가 거의 없으므로 Harris도 SIFT와 비슷한 수준으로 매칭될 것이다.
+
+### E1a(b) 최종 SIFT 충분성 기준 (실행 전 고정)
+최종 SIFT는 edge_kps와 subpixel 때문에 key point 수가 줄었다. 이웃 프레임 두 pair 모두 tol 4 px에서 correct match 50개 이상, precision 80% 이상이면 파노라마에 충분하다고 본다. 둘 중 하나라도 미달이면 multi_ori 추가를 검토한다.

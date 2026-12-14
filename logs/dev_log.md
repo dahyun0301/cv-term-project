@@ -508,3 +508,41 @@ Harris는 고정 scale에서 key point를 찾고 descriptor window 크기도 고
 
 ### E1a(b) 최종 SIFT 충분성 기준 (실행 전 고정)
 최종 SIFT는 edge_kps와 subpixel 때문에 key point 수가 줄었다. 이웃 프레임 두 pair 모두 tol 4 px에서 correct match 50개 이상, precision 80% 이상이면 파노라마에 충분하다고 본다. 둘 중 하나라도 미달이면 multi_ori 추가를 검토한다.
+
+
+---
+
+## 2026-12-14 — E3 코드 교체 (run.py)
+
+**배경**: E3 실험을 처음 작성했을 때 `_dlt_raw()`라는 내부 함수와 수동 RANSAC 루프를 E3 안에 직접 구현했다. 이는 `homography.py`의 `ransac()` 로직을 중복 구현한 것이었다.
+
+**변경**: `_dlt_raw` + 수동 RANSAC 루프 제거. `ransac(normalize=normalize, refit=refit)`을 직접 호출하도록 교체. 4가지 조건은 `ransac(normalize=False, refit=False)` / `(True, False)` / `(False, True)` / `(True, True)`로 명시.
+
+**효과**: 코드 중복 제거. `ransac()` 인자 명시적 전달로 기본값 의존 없음. `homography.py`에서 고친 사항(fallback 경고 등)이 E3에 자동 반영.
+
+**결과 현황**: E3는 아직 실행하지 않음. 결과 없음. 위 코드 교체는 로직 변경 없이 API 호출로 대체한 것이므로 결과는 동일할 것으로 예상.
+
+---
+
+## 2026-12-14 — E4 refit 변경 및 fallback 추가
+
+**변경 1**: `run_e4()`에서 `refit=True` → `refit=False`. RANSAC 자체의 iters/tau 효과만 측정하기 위해 refit(인라이어 전체 재추정) 없이 best 4-point sample H를 사용.
+
+**변경 2**: E3와 E4 모두 fallback 발동 횟수(`fallback_count`: `inliers.sum() == 0`인 run 수)를 CSV에 기록.
+
+**seed 확인**: `for seed in range(10)` → seed=0,1,...,9 — 모두 다름. 10회 run이 서로 독립.
+
+---
+
+## 2026-12-14 — fallback normalize 처리 (homography.py)
+
+**결정**: fallback은 `dlt(src, dst, normalize=normalize)` — `ransac()`에 전달된 normalize 인자를 그대로 따름. 조건의 normalize 설정과 일관성 유지.
+
+**위치**: `homography.py` ransac() fallback 분기, docstring fallback 항목에 명시.
+
+---
+
+## 2026-12-14 E1a 결과 메모 (진단 전)
+- 재현성: E1a(a) SIFT downscale correct/precision이 E1b step0과 정확히 일치 (487/80.2, 377/88.7, 152/76.4). E1a(b)도 E1b step3과 일치. Claude Code가 E1a 매칭 수와 E1b correct 수를 비교해 "불일치"로 보고하고 원인을 잘못 설명했으나, 실제로는 일치한다.
+- 충분성 기준: 사전 기준(이웃 두 pair 모두 tol 4에서 correct 50개 이상, precision 80% 이상) 미달. 0-1: 40개/34%, 1-2: 77개/48%.
+- 관찰: precision이 tol에 따라 꾸준히 증가 (0-1: 22→34→44→58%). Harris와 baseline도 비슷하게 낮고, 정답 H가 정확한 downscale에서는 92~97%. 그래서 descriptor 문제보다 이웃 프레임 정답 H(checkpoint homography)의 오차일 가능성을 먼저 확인한다. multi_ori 추가는 진단 후 결정한다.

@@ -671,11 +671,12 @@ def run_e2():
             prec = float(ok.mean()) if n_m else 0.0
 
             # inlier_ratio via RANSAC (normalize=True, refit=False: 강의 외 추가)
+            # n_iter=2000: w가 낮을 때 inlier_ratio 과소평가 방지
             if n_m >= 4:
                 src_m = xy0[matches[:, 0]]
                 dst_m = xy_b[matches[:, 1]]
                 _, inliers = ransac(src_m, dst_m,
-                                    n_iter=RANSAC_ITERS, tau=RANSAC_TAU, seed=0,
+                                    n_iter=2000, tau=RANSAC_TAU, seed=0,
                                     normalize=True,    # 명시적
                                     refit=False)       # 명시적 — 4점 sample H 그대로
                 w = float(inliers.sum()) / n_m

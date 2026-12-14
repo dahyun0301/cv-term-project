@@ -1,0 +1,9 @@
+pair,condition,normalize,refit,n_inlier,ckpt_mean_px,ckpt_max_px,fallback_count
+0-1,norm=F refit=F (강의 기준),False,False,92,8.4616,15.2373,0
+0-1,norm=T refit=F,True,False,92,8.4616,15.2373,0
+0-1,norm=F refit=T,False,True,92,8.4513,13.7746,0
+0-1,norm=T refit=T (코드 기본),True,True,90,8.7168,13.6974,0
+1-2,norm=F refit=F (강의 기준),False,False,133,5.4432,15.3160,0
+1-2,norm=T refit=F,True,False,133,5.4432,15.3160,0
+1-2,norm=F refit=T,False,True,138,4.8359,13.5937,0
+1-2,norm=T refit=T (코드 기본),True,True,138,4.9946,14.7542,0

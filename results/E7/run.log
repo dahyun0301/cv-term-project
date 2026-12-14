@@ -1,0 +1,307 @@
+E7: 픽셀 검증 중 (±1 이웃 비교)...
+    frame 2: mean_diff=3.1291
+    frame 3: mean_diff=0.9467 ← min
+    frame 4: mean_diff=3.3252
+  frame_000.jpg: 최소 frame=3  기대=3  OK
+    frame 450: mean_diff=7.0985
+    frame 451: mean_diff=0.9650 ← min
+    frame 452: mean_diff=7.1565
+  frame_001.jpg: 최소 frame=451  기대=451  OK
+    frame 831: mean_diff=7.7019
+    frame 832: mean_diff=1.0418 ← min
+    frame 833: mean_diff=7.9159
+  frame_002.jpg: 최소 frame=832  기대=832  OK
+  픽셀 검증 통과 — 모든 기준 frame이 ±1 중 최소 mean_diff.
+
+E7: N=5 (비디오 프레임 간격)...
+  구간 0-1: 90쌍  마지막걸음=3  곱셈=90회
+    pair 0 (frames 3-8): matches=274  inliers=272
+    pair 1 (frames 8-13): matches=273  inliers=268
+    pair 2 (frames 13-18): matches=266  inliers=258
+    pair 3 (frames 18-23): matches=277  inliers=276
+    pair 4 (frames 23-28): matches=284  inliers=281
+    pair 5 (frames 28-33): matches=286  inliers=276
+    pair 6 (frames 33-38): matches=265  inliers=260
+    pair 7 (frames 38-43): matches=281  inliers=276
+    pair 8 (frames 43-48): matches=286  inliers=282
+    pair 9 (frames 48-53): matches=290  inliers=286
+    pair 10 (frames 53-58): matches=298  inliers=292
+    pair 11 (frames 58-63): matches=300  inliers=295
+    pair 12 (frames 63-68): matches=317  inliers=315
+    pair 13 (frames 68-73): matches=310  inliers=298
+    pair 14 (frames 73-78): matches=307  inliers=299
+    pair 15 (frames 78-83): matches=317  inliers=312
+    pair 16 (frames 83-88): matches=304  inliers=298
+    pair 17 (frames 88-93): matches=316  inliers=310
+    pair 18 (frames 93-98): matches=321  inliers=310
+    pair 19 (frames 98-103): matches=305  inliers=295
+    pair 20 (frames 103-108): matches=310  inliers=307
+    pair 21 (frames 108-113): matches=306  inliers=302
+    pair 22 (frames 113-118): matches=326  inliers=323
+    pair 23 (frames 118-123): matches=323  inliers=317
+    pair 24 (frames 123-128): matches=306  inliers=303
+    pair 25 (frames 128-133): matches=312  inliers=303
+    pair 26 (frames 133-138): matches=310  inliers=306
+    pair 27 (frames 138-143): matches=306  inliers=299
+    pair 28 (frames 143-148): matches=306  inliers=302
+    pair 29 (frames 148-153): matches=327  inliers=319
+    pair 30 (frames 153-158): matches=313  inliers=305
+    pair 31 (frames 158-163): matches=296  inliers=290
+    pair 32 (frames 163-168): matches=311  inliers=302
+    pair 33 (frames 168-173): matches=323  inliers=320
+    pair 34 (frames 173-178): matches=330  inliers=324
+    pair 35 (frames 178-183): matches=303  inliers=297
+    pair 36 (frames 183-188): matches=315  inliers=312
+    pair 37 (frames 188-193): matches=333  inliers=328
+    pair 38 (frames 193-198): matches=339  inliers=334
+    pair 39 (frames 198-203): matches=339  inliers=335
+    pair 40 (frames 203-208): matches=329  inliers=329
+    pair 41 (frames 208-213): matches=324  inliers=321
+    pair 42 (frames 213-218): matches=306  inliers=302
+    pair 43 (frames 218-223): matches=326  inliers=323
+    pair 44 (frames 223-228): matches=310  inliers=306
+    pair 45 (frames 228-233): matches=308  inliers=305
+    pair 46 (frames 233-238): matches=319  inliers=313
+    pair 47 (frames 238-243): matches=322  inliers=315
+    pair 48 (frames 243-248): matches=315  inliers=308
+    pair 49 (frames 248-253): matches=331  inliers=326
+    pair 50 (frames 253-258): matches=321  inliers=311
+    pair 51 (frames 258-263): matches=328  inliers=325
+    pair 52 (frames 263-268): matches=330  inliers=317
+    pair 53 (frames 268-273): matches=325  inliers=316
+    pair 54 (frames 273-278): matches=325  inliers=316
+    pair 55 (frames 278-283): matches=352  inliers=344
+    pair 56 (frames 283-288): matches=343  inliers=337
+    pair 57 (frames 288-293): matches=372  inliers=364
+    pair 58 (frames 293-298): matches=364  inliers=358
+    pair 59 (frames 298-303): matches=356  inliers=346
+    pair 60 (frames 303-308): matches=364  inliers=355
+    pair 61 (frames 308-313): matches=365  inliers=357
+    pair 62 (frames 313-318): matches=370  inliers=364
+    pair 63 (frames 318-323): matches=350  inliers=345
+    pair 64 (frames 323-328): matches=350  inliers=342
+    pair 65 (frames 328-333): matches=370  inliers=356
+    pair 66 (frames 333-338): matches=379  inliers=375
+    pair 67 (frames 338-343): matches=390  inliers=380
+    pair 68 (frames 343-348): matches=375  inliers=369
+    pair 69 (frames 348-353): matches=371  inliers=359
+    pair 70 (frames 353-358): matches=380  inliers=372
+    pair 71 (frames 358-363): matches=363  inliers=355
+    pair 72 (frames 363-368): matches=379  inliers=365
+    pair 73 (frames 368-373): matches=401  inliers=392
+    pair 74 (frames 373-378): matches=406  inliers=392
+    pair 75 (frames 378-383): matches=389  inliers=382
+    pair 76 (frames 383-388): matches=410  inliers=395
+    pair 77 (frames 388-393): matches=414  inliers=400
+    pair 78 (frames 393-398): matches=413  inliers=403
+    pair 79 (frames 398-403): matches=400  inliers=387
+    pair 80 (frames 403-408): matches=411  inliers=398
+    pair 81 (frames 408-413): matches=389  inliers=378
+    pair 82 (frames 413-418): matches=398  inliers=386
+    pair 83 (frames 418-423): matches=404  inliers=393
+    pair 84 (frames 423-428): matches=411  inliers=396
+    pair 85 (frames 428-433): matches=407  inliers=391
+    pair 86 (frames 433-438): matches=404  inliers=388
+    pair 87 (frames 438-443): matches=398  inliers=386
+    pair 88 (frames 443-448): matches=413  inliers=406
+    pair 89 (frames 448-451): matches=418  inliers=403
+  구간 0-1: inlier avg=331.5 min=258  ckpt mean=5.34px max=7.11px
+  구간 1-2: 77쌍  마지막걸음=1  곱셈=77회
+    pair 0 (frames 451-456): matches=398  inliers=386
+    pair 1 (frames 456-461): matches=405  inliers=391
+    pair 2 (frames 461-466): matches=401  inliers=385
+    pair 3 (frames 466-471): matches=406  inliers=393
+    pair 4 (frames 471-476): matches=406  inliers=396
+    pair 5 (frames 476-481): matches=403  inliers=384
+    pair 6 (frames 481-486): matches=413  inliers=400
+    pair 7 (frames 486-491): matches=421  inliers=407
+    pair 8 (frames 491-496): matches=401  inliers=385
+    pair 9 (frames 496-501): matches=396  inliers=385
+    pair 10 (frames 501-506): matches=399  inliers=389
+    pair 11 (frames 506-511): matches=390  inliers=380
+    pair 12 (frames 511-516): matches=392  inliers=379
+    pair 13 (frames 516-521): matches=370  inliers=357
+    pair 14 (frames 521-526): matches=362  inliers=345
+    pair 15 (frames 526-531): matches=392  inliers=380
+    pair 16 (frames 531-536): matches=380  inliers=370
+    pair 17 (frames 536-541): matches=389  inliers=372
+    pair 18 (frames 541-546): matches=391  inliers=380
+    pair 19 (frames 546-551): matches=403  inliers=394
+    pair 20 (frames 551-556): matches=409  inliers=392
+    pair 21 (frames 556-561): matches=424  inliers=412
+    pair 22 (frames 561-566): matches=416  inliers=404
+    pair 23 (frames 566-571): matches=417  inliers=402
+    pair 24 (frames 571-576): matches=445  inliers=433
+    pair 25 (frames 576-581): matches=426  inliers=412
+    pair 26 (frames 581-586): matches=424  inliers=414
+    pair 27 (frames 586-591): matches=413  inliers=404
+    pair 28 (frames 591-596): matches=428  inliers=414
+    pair 29 (frames 596-601): matches=426  inliers=412
+    pair 30 (frames 601-606): matches=454  inliers=447
+    pair 31 (frames 606-611): matches=447  inliers=435
+    pair 32 (frames 611-616): matches=416  inliers=416
+    pair 33 (frames 616-621): matches=412  inliers=404
+    pair 34 (frames 621-626): matches=410  inliers=394
+    pair 35 (frames 626-631): matches=406  inliers=400
+    pair 36 (frames 631-636): matches=424  inliers=413
+    pair 37 (frames 636-641): matches=423  inliers=410
+    pair 38 (frames 641-646): matches=408  inliers=395
+    pair 39 (frames 646-651): matches=396  inliers=381
+    pair 40 (frames 651-656): matches=412  inliers=400
+    pair 41 (frames 656-661): matches=415  inliers=398
+    pair 42 (frames 661-666): matches=415  inliers=407
+    pair 43 (frames 666-671): matches=427  inliers=415
+    pair 44 (frames 671-676): matches=412  inliers=399
+    pair 45 (frames 676-681): matches=441  inliers=431
+    pair 46 (frames 681-686): matches=450  inliers=438
+    pair 47 (frames 686-691): matches=454  inliers=446
+    pair 48 (frames 691-696): matches=471  inliers=457
+    pair 49 (frames 696-701): matches=477  inliers=466
+    pair 50 (frames 701-706): matches=436  inliers=427
+    pair 51 (frames 706-711): matches=444  inliers=433
+    pair 52 (frames 711-716): matches=448  inliers=436
+    pair 53 (frames 716-721): matches=478  inliers=465
+    pair 54 (frames 721-726): matches=483  inliers=473
+    pair 55 (frames 726-731): matches=478  inliers=465
+    pair 56 (frames 731-736): matches=476  inliers=470
+    pair 57 (frames 736-741): matches=499  inliers=486
+    pair 58 (frames 741-746): matches=466  inliers=457
+    pair 59 (frames 746-751): matches=481  inliers=472
+    pair 60 (frames 751-756): matches=469  inliers=459
+    pair 61 (frames 756-761): matches=488  inliers=478
+    pair 62 (frames 761-766): matches=516  inliers=502
+    pair 63 (frames 766-771): matches=498  inliers=491
+    pair 64 (frames 771-776): matches=478  inliers=473
+    pair 65 (frames 776-781): matches=477  inliers=468
+    pair 66 (frames 781-786): matches=469  inliers=455
+    pair 67 (frames 786-791): matches=478  inliers=462
+    pair 68 (frames 791-796): matches=481  inliers=468
+    pair 69 (frames 796-801): matches=459  inliers=447
+    pair 70 (frames 801-806): matches=460  inliers=446
+    pair 71 (frames 806-811): matches=455  inliers=436
+    pair 72 (frames 811-816): matches=483  inliers=469
+    pair 73 (frames 816-821): matches=499  inliers=486
+    pair 74 (frames 821-826): matches=503  inliers=489
+    pair 75 (frames 826-831): matches=480  inliers=461
+    pair 76 (frames 831-832): matches=511  inliers=499
+  구간 1-2: inlier avg=424.4 min=345  ckpt mean=3.83px max=5.88px
+
+E7: N=15 (비디오 프레임 간격)...
+  구간 0-1: 30쌍  마지막걸음=13  곱셈=30회
+    pair 0 (frames 3-18): matches=282  inliers=275
+    pair 1 (frames 18-33): matches=250  inliers=246
+    pair 2 (frames 33-48): matches=272  inliers=268
+    pair 3 (frames 48-63): matches=291  inliers=287
+    pair 4 (frames 63-78): matches=307  inliers=300
+    pair 5 (frames 78-93): matches=300  inliers=294
+    pair 6 (frames 93-108): matches=301  inliers=294
+    pair 7 (frames 108-123): matches=295  inliers=288
+    pair 8 (frames 123-138): matches=297  inliers=291
+    pair 9 (frames 138-153): matches=300  inliers=294
+    pair 10 (frames 153-168): matches=315  inliers=303
+    pair 11 (frames 168-183): matches=313  inliers=305
+    pair 12 (frames 183-198): matches=305  inliers=297
+    pair 13 (frames 198-213): matches=304  inliers=300
+    pair 14 (frames 213-228): matches=306  inliers=304
+    pair 15 (frames 228-243): matches=310  inliers=303
+    pair 16 (frames 243-258): matches=306  inliers=300
+    pair 17 (frames 258-273): matches=317  inliers=313
+    pair 18 (frames 273-288): matches=323  inliers=319
+    pair 19 (frames 288-303): matches=339  inliers=333
+    pair 20 (frames 303-318): matches=320  inliers=316
+    pair 21 (frames 318-333): matches=334  inliers=323
+    pair 22 (frames 333-348): matches=341  inliers=333
+    pair 23 (frames 348-363): matches=339  inliers=328
+    pair 24 (frames 363-378): matches=348  inliers=333
+    pair 25 (frames 378-393): matches=373  inliers=357
+    pair 26 (frames 393-408): matches=391  inliers=381
+    pair 27 (frames 408-423): matches=364  inliers=356
+    pair 28 (frames 423-438): matches=378  inliers=365
+    pair 29 (frames 438-451): matches=383  inliers=373
+  구간 0-1: inlier avg=312.6 min=246  ckpt mean=5.42px max=7.40px
+  구간 1-2: 26쌍  마지막걸음=6  곱셈=26회
+    pair 0 (frames 451-466): matches=389  inliers=377
+    pair 1 (frames 466-481): matches=394  inliers=378
+    pair 2 (frames 481-496): matches=383  inliers=370
+    pair 3 (frames 496-511): matches=387  inliers=376
+    pair 4 (frames 511-526): matches=356  inliers=338
+    pair 5 (frames 526-541): matches=359  inliers=349
+    pair 6 (frames 541-556): matches=395  inliers=382
+    pair 7 (frames 556-571): matches=416  inliers=401
+    pair 8 (frames 571-586): matches=416  inliers=403
+    pair 9 (frames 586-601): matches=401  inliers=391
+    pair 10 (frames 601-616): matches=413  inliers=407
+    pair 11 (frames 616-631): matches=396  inliers=390
+    pair 12 (frames 631-646): matches=402  inliers=388
+    pair 13 (frames 646-661): matches=404  inliers=391
+    pair 14 (frames 661-676): matches=412  inliers=397
+    pair 15 (frames 676-691): matches=412  inliers=397
+    pair 16 (frames 691-706): matches=414  inliers=401
+    pair 17 (frames 706-721): matches=425  inliers=409
+    pair 18 (frames 721-736): matches=436  inliers=430
+    pair 19 (frames 736-751): matches=443  inliers=433
+    pair 20 (frames 751-766): matches=462  inliers=451
+    pair 21 (frames 766-781): matches=446  inliers=431
+    pair 22 (frames 781-796): matches=452  inliers=440
+    pair 23 (frames 796-811): matches=469  inliers=458
+    pair 24 (frames 811-826): matches=473  inliers=461
+    pair 25 (frames 826-832): matches=483  inliers=462
+  구간 1-2: inlier avg=404.3 min=338  ckpt mean=3.74px max=6.14px
+
+E7: N=30 (비디오 프레임 간격)...
+  구간 0-1: 15쌍  마지막걸음=28  곱셈=15회
+    pair 0 (frames 3-33): matches=271  inliers=268
+    pair 1 (frames 33-63): matches=266  inliers=262
+    pair 2 (frames 63-93): matches=303  inliers=295
+    pair 3 (frames 93-123): matches=283  inliers=279
+    pair 4 (frames 123-153): matches=292  inliers=287
+    pair 5 (frames 153-183): matches=302  inliers=290
+    pair 6 (frames 183-213): matches=277  inliers=274
+    pair 7 (frames 213-243): matches=296  inliers=295
+    pair 8 (frames 243-273): matches=302  inliers=293
+    pair 9 (frames 273-303): matches=311  inliers=305
+    pair 10 (frames 303-333): matches=343  inliers=331
+    pair 11 (frames 333-363): matches=331  inliers=321
+    pair 12 (frames 363-393): matches=334  inliers=323
+    pair 13 (frames 393-423): matches=365  inliers=352
+    pair 14 (frames 423-451): matches=365  inliers=352
+  구간 0-1: inlier avg=301.8 min=262  ckpt mean=5.46px max=7.33px
+  구간 1-2: 13쌍  마지막걸음=21  곱셈=13회
+    pair 0 (frames 451-481): matches=369  inliers=358
+    pair 1 (frames 481-511): matches=378  inliers=365
+    pair 2 (frames 511-541): matches=356  inliers=341
+    pair 3 (frames 541-571): matches=367  inliers=352
+    pair 4 (frames 571-601): matches=409  inliers=393
+    pair 5 (frames 601-631): matches=393  inliers=384
+    pair 6 (frames 631-661): matches=397  inliers=385
+    pair 7 (frames 661-691): matches=397  inliers=389
+    pair 8 (frames 691-721): matches=419  inliers=407
+    pair 9 (frames 721-751): matches=402  inliers=395
+    pair 10 (frames 751-781): matches=420  inliers=413
+    pair 11 (frames 781-811): matches=432  inliers=417
+    pair 12 (frames 811-832): matches=460  inliers=442
+  구간 1-2: inlier avg=387.8 min=341  ckpt mean=3.73px max=6.25px
+
+E7: N=60 (비디오 프레임 간격)...
+  구간 0-1: 8쌍  마지막걸음=28  곱셈=8회
+    pair 0 (frames 3-63): matches=261  inliers=257
+    pair 1 (frames 63-123): matches=258  inliers=247
+    pair 2 (frames 123-183): matches=262  inliers=254
+    pair 3 (frames 183-243): matches=277  inliers=273
+    pair 4 (frames 243-303): matches=294  inliers=285
+    pair 5 (frames 303-363): matches=306  inliers=302
+    pair 6 (frames 363-423): matches=321  inliers=308
+    pair 7 (frames 423-451): matches=365  inliers=352
+  구간 0-1: inlier avg=284.8 min=247  ckpt mean=5.56px max=7.52px
+  구간 1-2: 7쌍  마지막걸음=21  곱셈=7회
+    pair 0 (frames 451-511): matches=331  inliers=319
+    pair 1 (frames 511-571): matches=339  inliers=317
+    pair 2 (frames 571-631): matches=366  inliers=357
+    pair 3 (frames 631-691): matches=366  inliers=350
+    pair 4 (frames 691-751): matches=358  inliers=346
+    pair 5 (frames 751-811): matches=409  inliers=395
+    pair 6 (frames 811-832): matches=460  inliers=442
+  구간 1-2: inlier avg=360.9 min=317  ckpt mean=3.72px max=6.31px
+
+결과 저장: C:\dev\cv-term-project\experiments\..\results\E7/
+  → 보기 포인트: N 증가 → 쌍 수 감소, 마지막 걸음 단축, checkpoint reproj error(1-2 구간)로 체인 오차 비교.

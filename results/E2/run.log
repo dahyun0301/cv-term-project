@@ -1,0 +1,27 @@
+  체크포인트 H [0-1] (dense, 8점 DLT)  평균=1.26px 최대=2.52px
+    점 1: 1.27px
+    점 2: 2.52px
+    점 3: 0.56px
+    점 4: 0.24px
+    점 5: 2.13px
+    점 6: 0.66px
+    점 7: 1.56px
+    점 8: 1.13px
+  [ratio=off] frame0-frame1: m=396, ok=48, prec=12.1%, w=0.250, N_needed=1177
+  [ratio=off] frame0 vs 1.5x: m=393, ok=152, prec=38.7%, w=0.397, N_needed=184
+  [ratio=off] frame0 vs 2.0x: m=389, ok=121, prec=31.1%, w=0.316, N_needed=459
+  [ratio=off] frame0 vs 3.0x: m=397, ok=70, prec=17.6%, w=0.053, N_needed=588206
+  [ratio=0.6] frame0-frame1: m=81, ok=29, prec=35.8%, w=0.840, N_needed=7
+  [ratio=0.6] frame0 vs 1.5x: m=138, ok=135, prec=97.8%, w=0.993, N_needed=2
+  [ratio=0.6] frame0 vs 2.0x: m=107, ok=107, prec=100.0%, w=1.000, N_needed=1
+  [ratio=0.6] frame0 vs 3.0x: m=61, ok=61, prec=100.0%, w=1.000, N_needed=1
+  [ratio=0.75] frame0-frame1: m=118, ok=40, prec=33.9%, w=0.780, N_needed=10
+  [ratio=0.75] frame0 vs 1.5x: m=154, ok=145, prec=94.2%, w=0.955, N_needed=3
+  [ratio=0.75] frame0 vs 2.0x: m=119, ok=114, prec=95.8%, w=0.966, N_needed=3
+  [ratio=0.75] frame0 vs 3.0x: m=73, ok=65, prec=89.0%, w=0.918, N_needed=4
+  [ratio=0.9] frame0-frame1: m=175, ok=45, prec=25.7%, w=0.537, N_needed=53
+  [ratio=0.9] frame0 vs 1.5x: m=200, ok=150, prec=75.0%, w=0.770, N_needed=11
+  [ratio=0.9] frame0 vs 2.0x: m=172, ok=118, prec=68.6%, w=0.703, N_needed=17
+  [ratio=0.9] frame0 vs 3.0x: m=132, ok=69, prec=52.3%, w=0.545, N_needed=50
+
+결과 저장: C:\dev\cv-term-project\experiments\..\results\E2/

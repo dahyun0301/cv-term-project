@@ -1,0 +1,5 @@
+method,interp,hole_count,hole_rate_footprint,footprint_area
+inverse,nearest,0,0.000000,514126
+inverse,bilinear,0,0.000000,514126
+forward,nearest,51461,0.100094,514126
+forward,bilinear,0,0.000000,514126

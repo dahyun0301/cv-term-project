@@ -1,0 +1,19 @@
+  체크포인트 H [0-1] (dense, 8점 DLT)  평균=1.26px 최대=2.52px
+    점 1: 1.27px
+    점 2: 2.52px
+    점 3: 0.56px
+    점 4: 0.24px
+    점 5: 2.13px
+    점 6: 0.66px
+    점 7: 1.56px
+    점 8: 1.13px
+E5: footprint_area=514126px  canvas=921600px
+  [inverse_nearest] hole=0  hole_rate(footprint)=0.0000
+  [inverse_bilinear] hole=0  hole_rate(footprint)=0.0000
+  [forward_nearest] hole=51461  hole_rate(footprint)=0.1001
+  [forward_bilinear] hole=0  hole_rate(footprint)=0.0000
+  저장: C:\dev\cv-term-project\experiments\..\results\E5/crop_interp_comparison.jpg  (crop 329:389,672:732 → 4x)
+
+결과 저장: C:\dev\cv-term-project\experiments\..\results\E5/
+  → inverse hole≈0, forward hole이 많음을 확인할 것.
+  → crop_interp_comparison.jpg: nearest 계단 vs bilinear 부드러움 비교.

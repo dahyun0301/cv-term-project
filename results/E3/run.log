@@ -1,0 +1,20 @@
+E3: 체크포인트 로드 (checkpoints.json)
+
+  pair 0-1: 5점 체크포인트  SIFT 매칭 118개
+  조건                           inlier  ckpt mean   ckpt max
+  ---------------------------------------------------------
+  norm=F refit=F (강의 기준)           92      8.462     15.237
+  norm=T refit=F                   92      8.462     15.237
+  norm=F refit=T                   92      8.451     13.775
+  norm=T refit=T (코드 기본)           90      8.717     13.697
+
+  pair 1-2: 5점 체크포인트  SIFT 매칭 162개
+  조건                           inlier  ckpt mean   ckpt max
+  ---------------------------------------------------------
+  norm=F refit=F (강의 기준)          133      5.443     15.316
+  norm=T refit=F                  133      5.443     15.316
+  norm=F refit=T                  138      4.836     13.594
+  norm=T refit=T (코드 기본)          138      4.995     14.754
+
+결과 저장: C:\dev\cv-term-project\experiments\..\results\E3/
+  -> norm=F,refit=F(강의)와 norm=T,refit=T(기본값)의 ckpt 오차 차이를 확인할 것.

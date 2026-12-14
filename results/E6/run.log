@@ -1,0 +1,29 @@
+E6: 프레임 3개  band_width 조건 [0, 10, 50, 200, 'whole']
+  체크포인트 H [0-1] (dense, 8점 DLT)  평균=1.26px 최대=2.52px
+    점 1: 1.27px
+    점 2: 2.52px
+    점 3: 0.56px
+    점 4: 0.24px
+    점 5: 2.13px
+    점 6: 0.66px
+    점 7: 1.56px
+    점 8: 1.13px
+  blend_band=0 실행 중...
+    저장: C:\dev\cv-term-project\experiments\..\results\E6\pano_band0.jpg
+    seam_vis=8.2970  ghosting=0.0000
+  blend_band=10 실행 중...
+    저장: C:\dev\cv-term-project\experiments\..\results\E6\pano_band10.jpg
+    seam_vis=2.6195  ghosting=0.3065
+  blend_band=50 실행 중...
+    저장: C:\dev\cv-term-project\experiments\..\results\E6\pano_band50.jpg
+    seam_vis=0.8856  ghosting=1.5429
+  blend_band=200 실행 중...
+    저장: C:\dev\cv-term-project\experiments\..\results\E6\pano_band200.jpg
+    seam_vis=0.7604  ghosting=5.7003
+  blend_band=whole 실행 중...
+    저장: C:\dev\cv-term-project\experiments\..\results\E6\pano_bandwhole.jpg
+    seam_vis=0.7200  ghosting=19.6814
+    저장: C:\dev\cv-term-project\experiments\..\results\E6/crop_band_comparison.jpg
+
+결과 저장: C:\dev\cv-term-project\experiments\..\results\E6/
+  → band=0은 경계선이 선명하고 seam_vis↑, 'whole'은 ghosting↑ 경향 확인할 것.

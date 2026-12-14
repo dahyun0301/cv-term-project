@@ -1,0 +1,12 @@
+
+E8: ref=first (ref_idx=0)...
+  저장: C:\dev\cv-term-project\experiments\..\results\E8\pano_first.jpg  크기=7388x3774
+  area_stretch — frame0: 0.9978  frame2: 14.6924
+
+E8: ref=middle (ref_idx=1)...
+  저장: C:\dev\cv-term-project\experiments\..\results\E8\pano_middle.jpg  크기=3265x1140
+  area_stretch — frame0: 1.5494  frame2: 1.5242
+
+결과 저장: C:\dev\cv-term-project\experiments\..\results\E8/
+  → 보기 포인트: middle ref에서 양 끝 area_stretch가 균형 잡히는지 확인.
+    area_stretch=1.0이면 왜곡 없음, >1이면 프레임이 늘어남.

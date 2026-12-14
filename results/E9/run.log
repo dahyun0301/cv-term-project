@@ -1,0 +1,13 @@
+
+E9: set1 (3개 프레임)...
+  pair 0-1: matches=118  inliers=90  ratio=0.763  residual=1.31px
+  pair 1-2: matches=162  inliers=137  ratio=0.846  residual=1.10px
+  저장: C:\dev\cv-term-project\experiments\..\results\E9\pano_set1.jpg  크기=7388x3774
+
+E9: set2 (2개 프레임)...
+  pair 0-1: matches=26  inliers=9  ratio=0.346  residual=0.73px
+  저장: C:\dev\cv-term-project\experiments\..\results\E9\pano_set2.jpg  크기=2141x1170
+
+결과 저장: C:\dev\cv-term-project\experiments\..\results\E9/
+  → e9_pairs.csv: pair별 matches/inliers/ratio/residual
+  → 보기 포인트: Set 2에서 inlier_ratio 감소, mean_residual 증가.

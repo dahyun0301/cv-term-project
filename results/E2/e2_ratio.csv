@@ -1,0 +1,17 @@
+ratio,condition,matches,correct,precision,inlier_ratio,iters_needed
+ratio=off,frame0-frame1,396,48,0.1212,0.2500,1177
+ratio=off,frame0 vs 1.5x,393,152,0.3868,0.3969,184
+ratio=off,frame0 vs 2.0x,389,121,0.3111,0.3162,459
+ratio=off,frame0 vs 3.0x,397,70,0.1763,0.0529,588206
+ratio=0.6,frame0-frame1,81,29,0.3580,0.8395,7
+ratio=0.6,frame0 vs 1.5x,138,135,0.9783,0.9928,2
+ratio=0.6,frame0 vs 2.0x,107,107,1.0000,1.0000,1
+ratio=0.6,frame0 vs 3.0x,61,61,1.0000,1.0000,1
+ratio=0.75,frame0-frame1,118,40,0.3390,0.7797,10
+ratio=0.75,frame0 vs 1.5x,154,145,0.9416,0.9545,3
+ratio=0.75,frame0 vs 2.0x,119,114,0.9580,0.9664,3
+ratio=0.75,frame0 vs 3.0x,73,65,0.8904,0.9178,4
+ratio=0.9,frame0-frame1,175,45,0.2571,0.5371,53
+ratio=0.9,frame0 vs 1.5x,200,150,0.7500,0.7700,11
+ratio=0.9,frame0 vs 2.0x,172,118,0.6860,0.7035,17
+ratio=0.9,frame0 vs 3.0x,132,69,0.5227,0.5455,50

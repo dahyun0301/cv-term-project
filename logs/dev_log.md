@@ -546,3 +546,33 @@ Harris는 고정 scale에서 key point를 찾고 descriptor window 크기도 고
 - 재현성: E1a(a) SIFT downscale correct/precision이 E1b step0과 정확히 일치 (487/80.2, 377/88.7, 152/76.4). E1a(b)도 E1b step3과 일치. Claude Code가 E1a 매칭 수와 E1b correct 수를 비교해 "불일치"로 보고하고 원인을 잘못 설명했으나, 실제로는 일치한다.
 - 충분성 기준: 사전 기준(이웃 두 pair 모두 tol 4에서 correct 50개 이상, precision 80% 이상) 미달. 0-1: 40개/34%, 1-2: 77개/48%.
 - 관찰: precision이 tol에 따라 꾸준히 증가 (0-1: 22→34→44→58%). Harris와 baseline도 비슷하게 낮고, 정답 H가 정확한 downscale에서는 92~97%. 그래서 descriptor 문제보다 이웃 프레임 정답 H(checkpoint homography)의 오차일 가능성을 먼저 확인한다. multi_ori 추가는 진단 후 결정한다.
+
+---
+
+## 2026-12-14 E2~E9 예측 (실행 전)
+최종 SIFT: baseline + ori_gauss + edge_kps + subpixel. 입력: set1_take4 (기본 추출 3장, E7은 --every 5/15/30/60), set2_take5 (E9).
+
+### E2 ratio test: off / 0.6 / 0.75 / 0.9
+ratio threshold가 클수록 매칭 수는 늘고 inlier ratio는 낮아질 것이다. off는 모든 key point가 매칭되어 매칭 수가 가장 많고 inlier ratio가 가장 낮다. RANSAC iterations needed는 N = log(1-p)/log(1-w^4)로 inlier ratio w에 매우 민감하므로, off와 0.9에서 급격히 커지고 0.6에서 가장 작을 것이다. 0.75가 매칭 수와 inlier ratio의 균형점일 것이다.
+
+### E3 homography: 4-point RANSAC model vs inlier refit x normalization 유무
+(E1a 진단 후 작성: pair 0-1에서 RANSAC H와 checkpoint H가 checkpoint 위치에서 평균 약 11 px 차이 나는 것을 이미 확인했다.)
+4-point model은 매칭 4개의 위치 오차를 그대로 따르므로 reprojection error가 가장 클 것이고, 모든 inlier로 refit하면 오차가 평균되어 작아질 것이다. normalization이 없으면 A 행렬의 열 scale 차이 때문에 SVD 해가 불안정해져 오차가 커지고, 이 효과는 식이 많은 refit에서 더 클 것이다. refit + normalization이 가장 작겠지만, 0-1은 하나의 homography로 장면 전체가 설명되지 않으므로 약 10 px 수준에 머물 것이고, 1-2는 3~5 px 수준일 것이다.
+
+### E4 RANSAC: iterations 20 / 100 / 500 x tau 1 / 3 / 10, 10 runs
+iterations가 많을수록 inlier 수가 늘고 10 runs 간 variance가 줄 것이다. 다만 최종 SIFT는 inlier ratio가 높아 20회로도 대부분 성공해 iterations 효과는 작을 것이다. tau = 1은 sub-pixel 오차가 있는 맞는 매칭까지 버려 inlier가 적고 variance가 클 것이고, tau = 10은 오답과 parallax가 있는 매칭까지 inlier로 받아 inlier 수는 가장 많지만 homography가 부정확해질 것이다. tau = 3이 가장 안정적일 것이다.
+
+### E5 warping: forward vs inverse x nearest vs bilinear
+forward warping은 원본 픽셀을 캔버스로 보내므로, 변환이 이미지를 늘리는 영역(캔버스 가장자리)에서 아무 픽셀도 떨어지지 않은 hole이 생길 것이다. inverse warping은 캔버스 픽셀마다 원본을 샘플링하므로 hole이 없을 것이다. nearest와 bilinear는 hole 수에는 영향이 없고, bilinear가 계단 현상이 적어 더 매끄러울 것이다.
+
+### E6 blending: band width 0 / 10 / 50 / 200 / whole overlap
+band 0은 노출 차이와 정합 오차가 경계에 그대로 드러나 seam이 가장 잘 보이지만 ghosting은 없을 것이다. band가 넓어질수록 seam은 사라지지만, 정합이 덜 맞는 곳(가까운 조형물, 기둥)에서 두 이미지가 겹쳐 보이는 ghosting이 늘 것이다. 200과 whole overlap에서 ghosting이 가장 심하고, 50 근처가 균형점일 것이다.
+
+### E7 frame interval: every 5 / 15 / 30 / 60 frames
+set1_take4는 약 2도/s로 돌렸기 때문에 60프레임(2초) 간격도 약 4도 차이라 모든 간격에서 겹침이 충분하고, pair당 inlier 수는 간격이 좁을수록 약간 많을 것이다. 반면 간격이 좁으면 pair 수가 많아(5프레임 간격 약 177쌍) homography를 여러 번 곱하면서 오차가 쌓여, 마지막 프레임의 누적 오차는 5에서 가장 크고 60에서 가장 작을 것이다.
+
+### E8 reference frame: first vs middle
+first를 기준으로 하면 반대쪽 끝 프레임이 약 60도 떨어져 있어 perspective 때문에 크게 늘어나고 canvas도 커질 것이다. middle을 기준으로 하면 양 끝이 약 30도씩만 떨어져 늘어남이 작고 좌우 대칭이며 canvas도 작을 것이다.
+
+### E9 parallax: Set 2
+옆으로 걸으면서 찍어 카메라가 평행 이동했고 1m 안에 가까운 물체가 있으므로, 깊이가 다른 물체들이 서로 다르게 움직인다. homography는 순수 회전이나 평면 장면에서만 성립하므로 하나의 homography로 장면 전체를 맞출 수 없다. RANSAC은 key point가 많은 먼 배경을 inlier로 고를 것이고, 가까운 물체와 바닥은 inlier에서 빠져 파노라마에서 이중으로 보이거나 어긋날 것이다. inlier ratio는 Set 1보다 낮고 reprojection error는 클 것이다.

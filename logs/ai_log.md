@@ -184,3 +184,31 @@
 **kept / changed / why**: *(학생 작성)*
 
 **errors found**: *(학생 작성)*
+
+
+---
+
+## 2026-12-15 — diag_artifacts_v2: A3/B4/C7 재측정
+
+**요청**: 기존 diag_artifacts.py의 A3(cross-correlation 오검출), B4(bbox 대신 y구간), C7(크레인 위치·source map) 세 항목을 재측정. 최종 파노라마는 건드리지 않고 진단만.
+
+**생성된 파일**:
+- `scripts/diag_artifacts_v2.py` — 재측정 스크립트 (신규)
+- `results/diag_artifacts_v2/A3_shift_and_match_hist.png` — y-band별 lag + inlier 히스토그램
+- `results/diag_artifacts_v2/A3_checkpoint_reproj.csv` — 체크포인트 reproj error 표
+- `results/diag_artifacts_v2/B4_residual_by_y_band.csv` — y구간별 residual
+- `results/diag_artifacts_v2/B4_match_band_hist.png` — 매칭 띠 경계 히스토그램
+- `results/diag_artifacts_v2/C7_crane_orig_crop.jpg` — frame000 원본 크레인 crop
+- `results/diag_artifacts_v2/C7_crane_canvas_crop.jpg` — canvas warp 크레인 비교
+- `results/diag_artifacts_v2/C7_crane_source_map.jpg` — source map 크레인 주변
+- `results/diag_artifacts_v2/summary_v2.csv` — 수치 요약
+
+**주요 수치**:
+- A3: 18 y-band, lag 0~19 px (mean 3.6 px) — ±40px 제한, 검은픽셀 마스크 적용
+- A3 checkpoint: pair 0-1 ckpt2(canvas_y=412, 13.70px), ckpt5(canvas_y=573, 13.45px)가 고오차 → 상단 매칭 희박 구간
+- B4: pair 0-1 out-band mean_all=45.47 (outlier 집중), inlier는 안/밖 비슷 (~1.3px)
+- C7: 크레인 canvas 좌표 (1162, 501), source_map=0 → frame0 단독 영역
+
+**kept / changed / why**: *(학생 작성)*
+
+**errors found**: *(학생 작성)*

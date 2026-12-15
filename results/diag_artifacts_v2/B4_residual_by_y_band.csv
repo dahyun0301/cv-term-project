@@ -1,0 +1,5 @@
+pair,region,match_band_y_lo,match_band_y_hi,n_matches,n_inliers,mean_all_px,median_all_px,mean_inlier_px,median_inlier_px
+0-1,in_match_band,483,538,47,45,6.10,1.30,1.24,1.22
+0-1,out_match_band,483,538,71,45,45.47,2.23,1.38,1.22
+1-2,in_match_band,484,563,75,68,23.54,1.09,1.05,1.02
+1-2,out_match_band,484,563,87,69,24.66,1.11,1.14,0.85

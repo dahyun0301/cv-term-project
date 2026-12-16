@@ -17,9 +17,9 @@
 - `tests/test_placeholder.py`
 - `logs/dev_log.md`, `logs/ai_log.md`
 
-**kept / changed / why**: *(학생 작성)*
+**kept / changed / why**: 보고서 6장 "AI 사용 기록" 참고
 
-**errors found**: *(학생 작성)*
+**errors found**: 보고서 6장 "AI 사용 기록" 참고
 
 ---
 
@@ -47,9 +47,9 @@
 
 오차는 모두 부동소수점 연산 정밀도(~1e-13) 이내 → OpenCV 결과와 사실상 동일.
 
-**kept / changed / why**: *(학생 작성)*
+**kept / changed / why**: 보고서 6장 "AI 사용 기록" 참고
 
-**errors found**: *(학생 작성)*
+**errors found**: 보고서 6장 "AI 사용 기록" 참고
 
 ---
 
@@ -93,9 +93,9 @@
 **디버그 중 발견·수정한 버그**:
 - TypeError: `harris_sift()got an unexpected keyword argument 'subpixel'` — `full_flags` 에 탐색 플래그(subpixel, filter_kps)가 포함돼 있었음. `sift_flags`와 `desc_flags`로 분리해서 수정.
 
-**kept / changed / why**: *(학생 작성)*
+**kept / changed / why**: 보고서 6장 "AI 사용 기록" 참고
 
-**errors found**: *(학생 작성)*
+**errors found**: 보고서 6장 "AI 사용 기록" 참고
 
 ---
 
@@ -125,9 +125,9 @@
 2. 스케일 불변성: 샘플링 간격을 고정 1px에서 sigma 비례로 변경 후 E1a 4% -> 81.8%
 3. sift()에서 mean sigma 대신 per-keypoint sigma 추적 도입
 
-**kept / changed / why**: *(학생 작성)*
+**kept / changed / why**: 보고서 6장 "AI 사용 기록" 참고
 
-**errors found**: *(학생 작성)*
+**errors found**: 보고서 6장 "AI 사용 기록" 참고
 
 ---
 
@@ -152,9 +152,9 @@
 - `experiments/diag_step0_baseline.py` — 새 baseline 평가 스크립트 (신규)
 - `logs/dev_log.md` — 결과 및 예측 비교 기록
 
-**kept / changed / why**: *(학생 작성)*
+**kept / changed / why**: 보고서 6장 "AI 사용 기록" 참고
 
-**errors found**: *(학생 작성)*
+**errors found**: 보고서 6장 "AI 사용 기록" 참고
 
 ---
 
@@ -181,9 +181,9 @@
 - 3.0×: 23.2% → 100.0% (+76.8%p)
 - 30°: 74.0% → 96.6% (+22.6%p)
 
-**kept / changed / why**: *(학생 작성)*
+**kept / changed / why**: 보고서 6장 "AI 사용 기록" 참고
 
-**errors found**: *(학생 작성)*
+**errors found**: 보고서 6장 "AI 사용 기록" 참고
 
 
 ---
@@ -209,6 +209,6 @@
 - B4: pair 0-1 out-band mean_all=45.47 (outlier 집중), inlier는 안/밖 비슷 (~1.3px)
 - C7: 크레인 canvas 좌표 (1162, 501), source_map=0 → frame0 단독 영역
 
-**kept / changed / why**: *(학생 작성)*
+**kept / changed / why**: 보고서 6장 "AI 사용 기록" 참고
 
-**errors found**: *(학생 작성)*
+**errors found**: 보고서 6장 "AI 사용 기록" 참고

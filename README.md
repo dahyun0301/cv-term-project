@@ -2,7 +2,7 @@
 
 스마트폰으로 촬영한 영상에서 프레임을 추출하고, NumPy 기반으로 직접 구현한
 SIFT·RANSAC·역방향 warp 파이프라인으로 파노라마를 합성하는 과제입니다.
-OpenCV는 프레임 로드와 그레이스케일 변환에만 사용하고,
+OpenCV는 영상 입출력, 색 변환, 그리기와 직접 구현한 필터의 cross-check에만 사용하고,
 핵심 알고리즘은 NumPy와 numpy.linalg만으로 구현합니다.
 ([2026-2] Computer Vision 텀 프로젝트, 마감 2026-12-16)
 
@@ -13,7 +13,7 @@ OpenCV는 프레임 로드와 그레이스케일 변환에만 사용하고,
 ```
 cv-term-project/
 ├── src/pano/
-│   ├── io.py               # load_gray / load_color (정의만; pipeline은 cv2.imread 직접 사용)
+│   ├── io.py               # load_gray / load_color
 │   ├── filters.py          # Gaussian kernel, 분리형 합성곱, 그래디언트
 │   ├── harris.py           # Harris 코너 검출
 │   ├── sift_detect.py      # scale space, DoG, 극값 탐지
@@ -120,8 +120,8 @@ python experiments/run.py --exp <실험이름>
 
 | 실험 | 내용 | 결과 위치 |
 |---|---|---|
-| E1a | Harris vs SIFT, 다운스케일(1.5×/2×/3×) 조건 비교 | `results/E1a/final/` |
-| E1b | SIFT 플래그 stepwise 추가 + ablation | `results/E1b/stepwise/`, `results/E1b/ablation/` |
+| E1a | Harris vs SIFT, 다운스케일(1.5×/2×/3×) 조건 비교 | `results/E1a/baseline/` (보고서 표), `results/E1a/final/` |
+| E1b | baseline → ori_gauss → edge_kps → subpixel 단계별 추가 + ablation | `results/E1b/stepwise/`, `results/E1b/ablation/` |
 | E2 | ratio=off/0.6/0.75/0.9 비교 | `results/E2/e2_ratio.csv` |
 | E3 | 4-pt DLT vs inlier refit × 점 정규화 on/off | `results/E3/e3_homography.csv` |
 | E4 | RANSAC n_iter(20/100/500) × τ(1/3/10 px) 그리드, 10회 반복 | `results/E4/e4_ransac.csv` |
@@ -187,14 +187,14 @@ ransac() 기본값 (`homography.py`): `n_iter=500, tau=3.0, normalize=True, refi
 |---|---|---|---|---|---|
 | E1a | — | ransac 미호출 (checkpoints.json → DLT) | | | |
 | E1b | — | ransac 미호출 | | | |
-| E2 | 678 | 2000 | 3.0 | True | False |
-| E3 | 766 | 500 | 3.0 | 조건별 | 조건별 |
-| E4 | 849 | 20 / 100 / 500 | 1 / 3 / 10 | True | False |
+| E2 | 474 | 2000 | 3.0 | True | False |
+| E3 | 562 | 500 | 3.0 | 조건별 | 조건별 |
+| E4 | 645 | 20 / 100 / 500 | 1 / 3 / 10 | True | False |
 | E5 | — | ransac 직접 호출 없음 | | | |
 | E6 | run_panorama 경유 | 500 | 3.0 | True | True |
-| E7 | 1325 | 500 | 3.0 | True (기본) | True (기본) |
-| E8 | 1444 + run_panorama | 500 | 3.0 | True (기본) | True (기본) |
-| E9 | 1554 + run_panorama | 500 | 3.0 | True (기본) | True (기본) |
+| E7 | 1121 | 500 | 3.0 | True (기본) | True (기본) |
+| E8 | 1240 + run_panorama | 500 | 3.0 | True (기본) | True (기본) |
+| E9 | 1350 + run_panorama | 500 | 3.0 | True (기본) | True (기본) |
 
 ### 단계별 함수
 
@@ -253,7 +253,12 @@ git으로 관리되는 프레임:
 
 ### 원본 영상
 
-[영상 링크 자리]
+원본 영상: https://drive.google.com/drive/folders/1KCAG4ClTVd-iJXv66CBP8JzkkwBRZ0Ts
+
+- Set 1: set1_take4.MOV
+- Set 2: set2_take5.MOV
+
+E7을 실행하려면 set1_take4.MOV를 data/raw/videos/에 넣어야 한다.
 
 ---
 
@@ -263,6 +268,7 @@ git으로 관리되는 프레임:
 
 | 파일 | 행 | 호출 | 용도 |
 |---|---|---|---|
+| `io.py` | 9, 16 | `cv2.imread` | 프레임 로드 |
 | `pipeline.py` | 68 | `cv2.imread(p)` | 프레임 로드 |
 | `pipeline.py` | 72 | `cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)` | 그레이스케일 변환 |
 
@@ -270,7 +276,8 @@ git으로 관리되는 프레임:
 
 ### cross-check 용도
 
-`experiments/run.py`의 `get_reference_H()` 함수(136–148행)에서 `cv2.SIFT_create`, `cv2.BFMatcher`, `cv2.findHomography`를 사용합니다. 이 함수는 E1a에서 직접 구현한 SIFT·매칭 결과를 교차 검증하는 데만 쓰이며, `run_panorama` 경로(파이프라인)에서는 호출되지 않습니다.
+`tests/crosscheck_filters.py`에서 직접 구현한 Gaussian blur와 gradient를 `cv2.GaussianBlur`, `cv2.Sobel`과 비교합니다. 파이프라인과 실험 결과에는 쓰이지 않습니다.
+과제에서 제공한 `tools/extract_frames.py`와 `tools/test_pairs.py`도 내부에서 OpenCV를 사용합니다.
 
 ---
 

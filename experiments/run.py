@@ -126,29 +126,6 @@ def load_checkpoint_H(pair_key):
     return None, None
 
 
-def get_reference_H(gray_a, gray_b):
-    """
-    OpenCV SIFT + findHomography로 인접 프레임의 참조 변환 추정.
-
-    checkpoints.json이 없을 때만 사용하는 fallback.
-    (cv2.findHomography, cv2.BFMatcher는 experiments/에서 허용)
-    """
-    sift_cv = cv2.SIFT_create()
-    kp_a, da = sift_cv.detectAndCompute(gray_a, None)
-    kp_b, db = sift_cv.detectAndCompute(gray_b, None)
-    if da is None or db is None or len(kp_a) < 4 or len(kp_b) < 4:
-        return None
-    bf   = cv2.BFMatcher(cv2.NORM_L2)
-    knn  = bf.knnMatch(da, db, k=2)
-    good = [m for m, n in knn if m.distance < 0.75 * n.distance]
-    if len(good) < 8:
-        return None
-    pts_a = np.float32([kp_a[m.queryIdx].pt for m in good])
-    pts_b = np.float32([kp_b[m.trainIdx].pt for m in good])
-    H, _ = cv2.findHomography(pts_a, pts_b, cv2.RANSAC, 3.0)
-    return H
-
-
 def eval_pair(xy_a, desc_a, xy_b, desc_b, T, ratio=0.75, tol=2.0):
     """매칭 → 정답 개수·precision 반환. tol: correct_matches 허용 오차(px)."""
     from src.pano.match import ratio_test_match
@@ -226,14 +203,8 @@ def run_e1a():
     H_12, _ = load_checkpoint_H('1-2')
     h_src_01 = "체크포인트 DLT"
     h_src_12 = "체크포인트 DLT"
-    if H_01 is None:
-        print("  checkpoints '0-1' 없음 → OpenCV SIFT fallback")
-        H_01 = get_reference_H(gray0, gray1)
-        h_src_01 = "OpenCV fallback*"
-    if H_12 is None:
-        print("  checkpoints '1-2' 없음 → OpenCV SIFT fallback")
-        H_12 = get_reference_H(gray1, gray2)
-        h_src_12 = "OpenCV fallback*"
+    if H_01 is None or H_12 is None:
+        raise FileNotFoundError("data/checkpoints_dense.json 또는 data/checkpoints.json이 필요합니다.")
 
     # 다운스케일 쌍 (한 번만 계산)
     ds_data = {}
@@ -427,191 +398,16 @@ def run_e1a():
 
 def run_e1b():
     """
-    E1b: 강의 버전 베이스라인 → 7단계 누적 개선 → ablation.
-
-    베이스라인: rotate_grid=True, contrast_kps=True (강의 필수 요소)
-    개선 순서: ori_gauss → ⑤b multi_ori → ② subpixel → ③ edge_kps
-               → ④ trilinear → ⑦ upsample → ⑥ clip_desc
+    E1b: 보고서의 단계별 개선 + ablation.
+    step 0 baseline → 1 ori_gauss → 2 edge_kps → 3 subpixel (앞 단계에 하나씩 누적),
+    이어서 최종 버전에서 개선을 하나씩 제거한다.
     """
-    tools_dir = os.path.join(os.path.dirname(__file__), '..', 'tools')
-    if tools_dir not in sys.path:
-        sys.path.insert(0, tools_dir)
-    from test_pairs import downscaled_copy, rotated_copy, correct_matches
-    from src.pano.sift_desc import sift
-    from src.pano.match import ratio_test_match
-
-    out_dir = os.path.join(os.path.dirname(__file__), '..', 'results', 'E1b', 'stepwise')
-    os.makedirs(out_dir, exist_ok=True)
-
-    gray0 = load_gray(FRAME0)
-
-    # ─ 평가 조건 (cond_name, img_b, T, ascii_slug) ─
-    conditions = []
-    for f in (1.5, 2.0, 3.0):
-        img_b, T = downscaled_copy(gray0, f)
-        conditions.append((f"{f:.1f}x 축소", img_b, T, f"ds{f:.1f}x".replace('.', '_')))
-    for a in (15, 30, 90):
-        img_b, T = rotated_copy(gray0, a)
-        conditions.append((f"{a}deg 회전", img_b, T, f"rot{a}deg"))
-    cond_names = [c[0] for c in conditions]
-
-    # ─ 개별 평가 함수 ─
-    def eval_flags(flags_dict, label, save_vis=False, vis_slug="run"):
-        flag_str = ', '.join(k for k, v in flags_dict.items() if v) or '없음(베이스라인)'
-        print(f"\n--- {label} ---")
-        print(f"  활성 플래그: {flag_str}")
-        xy_a, desc_a = sift(gray0, **flags_dict)
-        print(f"  frame0 kps: {len(xy_a)}")
-
-        rows = []
-        for cond_name, img_b, T, cond_slug in conditions:
-            xy_b, desc_b = sift(img_b, **flags_dict)
-            matches = ratio_test_match(desc_a, desc_b)
-            if len(matches) > 0:
-                ok   = correct_matches(xy_a, xy_b, matches, T)
-                n_ok = int(ok.sum())
-                prec = float(ok.mean())
-            else:
-                ok   = np.zeros(0, bool)
-                n_ok, prec = 0, 0.0
-            n_m = len(matches)
-            print(f"  {cond_name:<12}: 매칭={n_m:4d}  정답={n_ok:4d}  precision={prec:.1%}")
-            rows.append((label, cond_name, len(xy_a), len(xy_b), n_m, n_ok, prec))
-            if save_vis and n_m > 0:
-                img_path = os.path.join(out_dir, f"{vis_slug}_{cond_slug}.jpg")
-                save_matches_colored(gray0, img_b, xy_a, xy_b, matches, ok,
-                                     img_path, label=f"{cond_name} | {label}")
-        return rows
-
-    # ─ 직전 단계와 나란히 비교표 출력 ─
-    def print_diff(prev_rows, curr_rows, prev_label, curr_label):
-        pl = prev_label[:18]; cl = curr_label[:18]
-        print(f"\n{'조건':<13}  {'정답':>4} {'prec':>7}  |  {'정답':>4} {'prec':>7}  {'Δprec':>7}")
-        print(f"{'':13}  {pl:>11}  |  {cl:>11}")
-        print("  " + "─" * 54)
-        for p, c in zip(prev_rows, curr_rows):
-            d = c[6] - p[6]
-            sign = '+' if d >= 0 else ''
-            print(f"  {p[1]:<11}  {p[5]:>4} {p[6]:>7.1%}  |  {c[5]:>4} {c[6]:>7.1%}  {sign}{d:>6.1%}")
-
-    # ══════════════════════════════════════════════════════════════════════════
-    # 누적 개선 단계 정의: (레이블, 플래그 dict, vis_slug)
-    # 베이스라인 = 강의 필수: rotate_grid + contrast_kps
-    # ══════════════════════════════════════════════════════════════════════════
-    steps = [
-        ("베이스라인",
-         dict(rotate_grid=True,  contrast_kps=True,  ori_gauss=False, subpixel=False,
-              edge_kps=False, trilinear=False,  multi_ori=False, clip_desc=False, upsample=False),
-         "s0_baseline"),
-        ("+⑤a ori_gauss",
-         dict(rotate_grid=True,  contrast_kps=True,  ori_gauss=True,  subpixel=False,
-              edge_kps=False, trilinear=False,  multi_ori=False, clip_desc=False, upsample=False),
-         "s1_ori_gauss"),
-        ("+⑤b multi_ori",
-         dict(rotate_grid=True,  contrast_kps=True,  ori_gauss=True,  subpixel=False,
-              edge_kps=False, trilinear=False,  multi_ori=True,  ori_parabola=False, clip_desc=False, upsample=False),
-         "s2_multi_ori"),
-        ("+⑤c ori_parabola",
-         dict(rotate_grid=True,  contrast_kps=True,  ori_gauss=True,  subpixel=False,
-              edge_kps=False, trilinear=False,  multi_ori=True,  ori_parabola=True,  clip_desc=False, upsample=False),
-         "s3_ori_parabola"),
-        ("+② subpixel",
-         dict(rotate_grid=True,  contrast_kps=True,  ori_gauss=True,  subpixel=True,
-              edge_kps=False, trilinear=False,  multi_ori=True,  ori_parabola=True,  clip_desc=False, upsample=False),
-         "s4_subpixel"),
-        ("+③ edge_kps",
-         dict(rotate_grid=True,  contrast_kps=True,  ori_gauss=True,  subpixel=True,
-              edge_kps=True,  trilinear=False,  multi_ori=True,  ori_parabola=True,  clip_desc=False, upsample=False),
-         "s5_edge_kps"),
-        ("+④ trilinear",
-         dict(rotate_grid=True,  contrast_kps=True,  ori_gauss=True,  subpixel=True,
-              edge_kps=True,  trilinear=True,   multi_ori=True,  ori_parabola=True,  clip_desc=False, upsample=False),
-         "s6_trilinear"),
-        ("+⑦ upsample",
-         dict(rotate_grid=True,  contrast_kps=True,  ori_gauss=True,  subpixel=True,
-              edge_kps=True,  trilinear=True,   multi_ori=True,  ori_parabola=True,  clip_desc=False, upsample=True),
-         "s7_upsample"),
-        ("+⑥ clip_desc (최종)",
-         dict(rotate_grid=True,  contrast_kps=True,  ori_gauss=True,  subpixel=True,
-              edge_kps=True,  trilinear=True,   multi_ori=True,  ori_parabola=True,  clip_desc=True,  upsample=True),
-         "s8_final"),
-    ]
-
-    # ── 단계별 실행 ───────────────────────────────────────────────────────────
-    all_step_rows = []   # 각 단계의 rows (list of rows)
-    all_csv_rows  = []
-
-    for i, (label, flags, slug) in enumerate(steps):
-        # 최종 단계만 vis 저장 (중간 단계는 용량 절약)
-        save_vis = (i == len(steps) - 1)
-        rows = eval_flags(flags, label, save_vis=save_vis, vis_slug=slug)
-        all_step_rows.append(rows)
-        all_csv_rows.extend(rows)
-        if i > 0:
-            print_diff(all_step_rows[i-1], rows,
-                       steps[i-1][0], label)
-
-    final_flags = steps[-1][1]
-    final_rows  = all_step_rows[-1]
-
-    # ══════════════════════════════════════════════════════════════════════════
-    # Ablation: 최종에서 하나씩 끄기
-    # ══════════════════════════════════════════════════════════════════════════
-    ablation_defs = [
-        ("최종 -⑤a ori_gauss",  {**final_flags, 'ori_gauss':  False}, "abl_ori_gauss"),
-        ("최종 -⑤b multi_ori",   {**final_flags, 'multi_ori':   False}, "abl_multi_ori"),
-        ("최종 -⑤c ori_parabola", {**final_flags, 'ori_parabola': False}, "abl_ori_parabola"),
-        ("최종 -② subpixel",    {**final_flags, 'subpixel':   False}, "abl_subpixel"),
-        ("최종 -③ edge_kps",    {**final_flags, 'edge_kps':   False}, "abl_edge_kps"),
-        ("최종 -④ trilinear",   {**final_flags, 'trilinear':  False}, "abl_trilinear"),
-        ("최종 -⑦ upsample",    {**final_flags, 'upsample':   False}, "abl_upsample"),
-        ("최종 -⑥ clip_desc",   {**final_flags, 'clip_desc':  False}, "abl_clip_desc"),
-    ]
-
-    print("\n\n" + "═" * 60)
-    print("Ablation (최종에서 플래그 하나씩 OFF)")
-    print("═" * 60)
-    abl_rows_all = []
-    for label, flags, slug in ablation_defs:
-        rows = eval_flags(flags, label)
-        abl_rows_all.append(rows)
-        all_csv_rows.extend(rows)
-        print_diff(final_rows, rows, "+⑥ clip_desc (최종)", label)
-
-    # ── 결과 저장 ────────────────────────────────────────────────────────────
-    # CSV
-    csv_path = os.path.join(out_dir, 'e1b_all.csv')
-    with open(csv_path, 'w', newline='', encoding='utf-8') as f:
-        wr = csv.writer(f)
-        wr.writerow(['version', 'condition', 'kps_a', 'kps_b',
-                     'matches', 'correct', 'precision'])
-        for r in all_csv_rows:
-            wr.writerow(list(r[:-1]) + [f"{r[-1]:.4f}"])
-
-    # 전체 요약 텍스트 (조건 × 버전 행렬)
-    all_labels = [s[0] for s in steps] + [a[0] for a in ablation_defs]
-    all_data   = all_step_rows + abl_rows_all
-
-    txt_lines = ["=== E1b 전체 요약 (정답/precision) ===", ""]
-    # 헤더
-    hdr = f"{'조건':<13}" + "".join(f"  {lb[:10]:>10}" for lb in all_labels)
-    txt_lines.append(hdr)
-    txt_lines.append("─" * len(hdr))
-    for ci, cname in enumerate(cond_names):
-        row_str = f"{cname:<13}"
-        for version_rows in all_data:
-            r = version_rows[ci]
-            row_str += f"  {r[5]:>4}/{r[6]:>6.1%}"
-        txt_lines.append(row_str)
-
-    txt_path = os.path.join(out_dir, 'e1b_summary.txt')
-    with open(txt_path, 'w', encoding='utf-8') as f:
-        f.write('\n'.join(txt_lines) + '\n')
-
-    print(f"\n\n결과 저장: {out_dir}/")
-    print(f"  e1b_all.csv    — 전 버전 raw 수치")
-    print(f"  e1b_summary.txt — 조건×버전 행렬")
-    print(f"  s7_final_*.jpg  — 최종 버전 정답/오답 시각화 (6개)")
+    import subprocess
+    here = os.path.dirname(os.path.abspath(__file__))
+    for step in (0, 1, 2, 3):
+        subprocess.run([sys.executable, os.path.join(here, 'diag_e1b_stepwise.py'),
+                        '--step', str(step)], check=True)
+    subprocess.run([sys.executable, os.path.join(here, 'diag_e1b_ablation.py')], check=True)
 
 
 # ── E2: ratio test 임계값 (off / 0.6 / 0.75 / 0.9) ─────────────────────────

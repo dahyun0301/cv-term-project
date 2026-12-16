@@ -46,7 +46,7 @@ cv-term-project/
 │   ├── checkpoints.json         # Set 1 대응점 5점
 │   ├── checkpoints_dense.json   # Set 1 대응점 (0-1: 8점, 1-2: 10점)
 │   └── checkpoints_set2.json    # Set 2 대응점 5점
-├── results/                # E1a~E9, final, debug, diag_artifacts, diag_artifacts_v2
+├── results/                # E1a~E9, final, debug, diag_artifacts, diag_artifacts_v2, extra
 ├── logs/
 │   ├── dev_log.md
 │   └── ai_log.md
@@ -134,6 +134,17 @@ python experiments/run.py --exp <실험이름>
 > **E7 주의**: `run.py`가 추출된 프레임 폴더를 사용하지 않고 원본 영상을
 > `data/raw/videos/set1_take4.MOV`에서 직접 읽어 N=5/15/30/60 간격으로 프레임을 뽑습니다.
 > 실행 전에 원본 영상 파일을 해당 경로에 복사해 두어야 합니다.
+
+### 보조 CSV 재현
+
+| 파일 | 명령어 |
+|---|---|
+| `results/extra/svd_condition.csv` | `python experiments/gen_svd_condition.py` |
+| `results/extra/contrast_threshold.csv` | `python experiments/gen_contrast_threshold.py` |
+
+`svd_condition.csv`: 합성 20점 데이터(seed=42, H_true 고정)로 normalize ON/OFF × 노이즈 3단계에서 s1/s8(유효 조건수), SVD·AᵀA의 H 오차·재투영 오차를 비교합니다. `compare_svd_vs_ata.py`와 같은 계산이며 결과를 파일로 저장합니다.
+
+`contrast_threshold.csv`: frame_000에서 contrast threshold 보정 전(0.03, Lowe 원본) / 보정 후(≈4.38, [0,255] 범위·n_scales=5 보정) 조건별 키포인트 수를 기록합니다. 현재 코드 기준 보정 전 7070개, 보정 후 1515개입니다.
 
 ### Set 2 체크포인트 대응점 오차 계산
 

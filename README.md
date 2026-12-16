@@ -253,7 +253,12 @@ git으로 관리되는 프레임:
 
 ### 원본 영상
 
-[영상 링크 자리]
+원본 영상: https://drive.google.com/drive/folders/1KCAG4ClTVd-iJXv66CBP8JzkkwBRZ0Ts
+
+- Set 1: set1_take4.MOV
+- Set 2: set2_take5.MOV
+
+E7을 실행하려면 set1_take4.MOV를 data/raw/videos/에 넣어야 한다.
 
 ---
 
